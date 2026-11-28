@@ -8,7 +8,8 @@
 
 import fs from 'fs';
 import path from 'path';
-import nextConfig from '../next.config';
+import createNextConfig from '../next.config';
+import type { NextConfig } from 'next';
 import {
   shouldExposeSaleSignPdfError,
   SALE_SIGN_PDF_DOWNLOAD_ERROR,
@@ -19,7 +20,13 @@ function assert(cond: boolean, msg: string) {
   if (!cond) throw new Error(msg);
 }
 
-function testNextConfigTracing() {
+async function loadNextConfig(): Promise<NextConfig> {
+  const loaded = await createNextConfig();
+  return loaded;
+}
+
+async function testNextConfigTracing() {
+  const nextConfig = await loadNextConfig();
   assert(Boolean(nextConfig.outputFileTracingIncludes), 'outputFileTracingIncludes definido');
   const includes = nextConfig.outputFileTracingIncludes?.['/api/sign/sale/[token]'] || [];
   assert(
@@ -125,7 +132,7 @@ function testHtmlPreviewFallbackHeaders() {
 }
 
 async function main() {
-  testNextConfigTracing();
+  await testNextConfigTracing();
   testVercelFunctionConfig();
   testChromiumBinPresent();
   testErrorExposurePolicy();

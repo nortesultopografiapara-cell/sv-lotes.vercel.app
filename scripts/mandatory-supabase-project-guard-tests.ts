@@ -1,6 +1,8 @@
 /**
  * node .\node_modules\tsx\dist\cli.mjs .\scripts\mandatory-supabase-project-guard-tests.ts
+ * As credenciais deste arquivo são fixtures parciais. O runner é tsx, sem typecheck.
  */
+// @ts-nocheck
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import path from 'node:path';

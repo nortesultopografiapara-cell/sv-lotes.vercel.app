@@ -48,13 +48,18 @@ export async function POST(req: Request) {
     }
 
     const serviceGate = serviceClientGate(process.env);
-    if (!serviceGate.ok) {
-      return NextResponse.json({ error: serviceGate.error }, { status: 503 });
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    if (!serviceGate.ok || !supabaseUrl || !serviceKey) {
+      return NextResponse.json(
+        { error: serviceGate.ok ? 'Service role não configurada.' : serviceGate.error },
+        { status: 503 },
+      );
     }
 
     const admin = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL,
-      process.env.SUPABASE_SERVICE_ROLE_KEY,
+      supabaseUrl,
+      serviceKey,
       { auth: { autoRefreshToken: false, persistSession: false } },
     );
     serviceAdmin = admin;
