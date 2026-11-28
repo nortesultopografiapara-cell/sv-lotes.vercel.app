@@ -41,6 +41,7 @@ for (const role of actors) {
   const decision = authorizeBrokerCreate({
     sessionUserId: 'actor',
     callerRole: role,
+    callerStatus: 'ACTIVE',
     callerTenantId: 'empresa-a',
     requestedTenantId: 'empresa-a',
   });
@@ -50,6 +51,7 @@ for (const role of actors) {
 const foreignAdmin = authorizeBrokerCreate({
   sessionUserId: 'admin-a',
   callerRole: 'ADMIN',
+  callerStatus: 'ACTIVE',
   callerTenantId: 'empresa-a',
   requestedTenantId: 'empresa-b',
 });
@@ -59,6 +61,7 @@ for (const role of ['ADMIN', 'COMPANY_ADMIN', 'ADMIN_EMPRESA'] as const) {
   const decision = authorizeBrokerCreate({
     sessionUserId: 'admin-a',
     callerRole: role,
+    callerStatus: 'ACTIVE',
     callerTenantId: 'empresa-a',
     requestedTenantId: 'empresa-a',
   });
@@ -68,6 +71,7 @@ for (const role of ['ADMIN', 'COMPANY_ADMIN', 'ADMIN_EMPRESA'] as const) {
 const platform = authorizeBrokerCreate({
   sessionUserId: 'super',
   callerRole: 'SUPER_ADMIN',
+  callerStatus: 'ACTIVE',
   callerTenantId: null,
   requestedTenantId: 'empresa-b',
 });
@@ -76,6 +80,7 @@ assert(platform.allow && platform.reason === 'platform_admin', 'SUPER_ADMIN leg√
 const anonymous = authorizeBrokerCreate({
   sessionUserId: null,
   callerRole: 'SUPER_ADMIN',
+  callerStatus: 'ACTIVE',
   callerTenantId: null,
   requestedTenantId: 'empresa-a',
 });

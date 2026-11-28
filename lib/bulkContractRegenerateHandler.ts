@@ -21,7 +21,7 @@ export type BulkRegenerateHandlerDeps = {
   assertSuperAdmin: (
     supabaseAdmin: SupabaseClient,
     userId?: string | null,
-  ) => Promise<{ ok: boolean; error?: string }>;
+  ) => Promise<{ ok: boolean; error?: string; status?: number }>;
   refreshAllContractGeneratedHtml: (
     supabaseAdmin: SupabaseClient,
   ) => Promise<{ updatedCount: number }>;
@@ -57,6 +57,9 @@ export async function executeBulkRegenerate(
 
   const auth = await deps.assertSuperAdmin(supabaseAdmin, user.id);
   if (!auth.ok) {
+    if (auth.status === 503) {
+      return { status: 503, body: bulkRegenerateUnavailableJson() };
+    }
     return { status: 403, body: bulkRegenerateForbiddenJson() };
   }
 

@@ -1,6 +1,6 @@
 import type { SupabaseClient, User } from '@supabase/supabase-js';
 import { resolveUserCompanyId } from '@/lib/masterCompanyUsers';
-import { isPlatformAdmin } from '@/lib/rls';
+import { isServerPlatformAdminRole } from '@/lib/security/platformAdminRole';
 
 export type ApiCallerProfile = {
   role?: string | null;
@@ -70,7 +70,7 @@ export function assertApiTenantScope(params: {
   callerTenantId?: string | null;
   metadataTenantId?: string | null;
 }): void {
-  if (isPlatformAdmin(params.callerRole)) return;
+  if (isServerPlatformAdminRole(params.callerRole)) return;
 
   const callerTenant = pickTenantId(
     params.callerTenantId,

@@ -6,7 +6,8 @@ import {
 } from '@/lib/ownerProfiles';
 import { isBrokerRole, isOwnerRole } from '@/lib/rolePermissions';
 import { isTenantAdminRole, type OwnerProjectAccessInput } from '@/lib/ownerProjectAccess';
-import { isPlatformAdmin } from '@/lib/rls';
+import { isServerPlatformAdminRole } from '@/lib/security/platformAdminRole';
+import { privilegedProfileStatusDecision } from '@/lib/security/privilegedCallerStatus';
 import { getRequestAuthUser } from '@/lib/supabase/server';
 
 export const OWNERS_SESSION_EXPIRED_MESSAGE =
@@ -332,7 +333,7 @@ export async function resolveOwnersRequestCaller(
     authUserId: caller.id,
     role: callerRole,
     tenantId: callerTenantId,
-    status: caller.status || 'ACTIVE',
+    status: caller.status || null,
   });
 
   if (isBrokerRole(callerRole) || isOwnerRole(callerRole)) {
@@ -344,7 +345,7 @@ export async function resolveOwnersRequestCaller(
     };
   }
 
-  if (!isPlatformAdmin(callerRole) && !isTenantAdminRole(callerRole)) {
+  if (!isServerPlatformAdminRole(callerRole) && !isTenantAdminRole(callerRole)) {
     logOwnersAuthDebug('reject', { reason: 'not_tenant_admin', role: callerRole });
     return {
       ok: false,
@@ -353,14 +354,14 @@ export async function resolveOwnersRequestCaller(
     };
   }
 
-  if ((caller.status || 'ACTIVE').toUpperCase() === 'INACTIVE') {
-    return { ok: false, error: 'Usuário administrador inativo.', status: 403 };
+  if (!privilegedProfileStatusDecision(caller.status).allow) {
+    return { ok: false, error: 'Permissão negada.', status: 403 };
   }
 
   if (
     tenantIdFromClient &&
     callerTenantId &&
-    !isPlatformAdmin(callerRole) &&
+    !isServerPlatformAdminRole(callerRole) &&
     tenantIdFromClient !== callerTenantId
   ) {
     logOwnersAuthDebug('reject', {
@@ -419,7 +420,7 @@ export async function resolveOwnersAdminContext(
     };
   }
 
-  if (!isPlatformAdmin(callerRole) && !isTenantAdminRole(callerRole)) {
+  if (!isServerPlatformAdminRole(callerRole) && !isTenantAdminRole(callerRole)) {
     return {
       ok: false,
       error: 'Permissão negada. Apenas administradores da empresa.',
@@ -427,21 +428,21 @@ export async function resolveOwnersAdminContext(
     };
   }
 
-  if ((caller.status || 'ACTIVE').toUpperCase() === 'INACTIVE') {
-    return { ok: false, error: 'Usuário administrador inativo.', status: 403 };
+  if (!privilegedProfileStatusDecision(caller.status).allow) {
+    return { ok: false, error: 'Permissão negada.', status: 403 };
   }
 
   const callerTenantId = resolveUsersTenantId(caller);
   let tenantId = tenantIdOverride || callerTenantId;
 
-  if (impersonatingTenantId && isPlatformAdmin(callerRole)) {
+  if (impersonatingTenantId && isServerPlatformAdminRole(callerRole)) {
     tenantId = impersonatingTenantId;
   }
 
   if (
     tenantIdOverride &&
     callerTenantId &&
-    !isPlatformAdmin(callerRole) &&
+    !isServerPlatformAdminRole(callerRole) &&
     tenantIdOverride !== callerTenantId
   ) {
     return {

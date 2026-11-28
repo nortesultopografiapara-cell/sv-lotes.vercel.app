@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-import { isPlatformAdmin } from '@/lib/rls';
+import { isServerPlatformAdminRole } from '@/lib/security/platformAdminRole';
+import { privilegedProfileStatusDecision } from '@/lib/security/privilegedCallerStatus';
 import { getRequestAuthUser } from '@/lib/supabase/server';
 
 // Serves private Supabase Storage files
@@ -29,13 +30,16 @@ export async function GET(req: NextRequest) {
 
   const { data: caller, error: callerError } = await supabaseAdmin
     .from('users')
-    .select('role, tenant_id, company_id')
+    .select('role, status, tenant_id, company_id')
     .eq('id', user.id)
     .maybeSingle();
   if (callerError) return new NextResponse('Não foi possível confirmar a autorização.', { status: 503 });
-  const tenantId = String(caller?.tenant_id || caller?.company_id || '');
+  if (!caller || !privilegedProfileStatusDecision(caller.status).allow) {
+    return new NextResponse('Permissão negada.', { status: 403 });
+  }
+  const tenantId = String(caller.tenant_id || caller.company_id || '');
   const sameTenant = tenantId.length > 0 && (path === tenantId || path.startsWith(`${tenantId}/`));
-  if (!caller || (!isPlatformAdmin(caller.role) && !sameTenant)) {
+  if (!isServerPlatformAdminRole(caller.role) && !sameTenant) {
     return new NextResponse('Permissão negada.', { status: 403 });
   }
 

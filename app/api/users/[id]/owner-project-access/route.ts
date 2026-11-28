@@ -4,7 +4,8 @@ import {
   isTenantAdminRole,
   type OwnerProjectAccessInput,
 } from '@/lib/ownerProjectAccess';
-import { isPlatformAdmin } from '@/lib/rls';
+import { isServerPlatformAdminRole } from '@/lib/security/platformAdminRole';
+import { privilegedProfileStatusDecision } from '@/lib/security/privilegedCallerStatus';
 import { sessionCallerDecision } from '@/lib/security/usersIdentityGuard';
 import { USERS_CALLER_SELECT, resolveUsersTenantId } from '@/lib/ownersAdmin';
 import { getRequestAuthUser } from '@/lib/supabase/server';
@@ -50,13 +51,19 @@ async function assertCallerCanManage(
     .select(USERS_CALLER_SELECT)
     .eq('id', userId)
     .maybeSingle();
-  if (error || !data) {
+  if (error) {
+    return { ok: false, error: 'Não foi possível confirmar a autorização.', status: 503 };
+  }
+  if (!data) {
     return { ok: false, error: 'Usuário autenticador não encontrado.', status: 403 };
   }
   const role = String(data.role || '').toUpperCase();
-  const platform = isPlatformAdmin(role);
+  const platform = isServerPlatformAdminRole(role);
   if (!platform && !isTenantAdminRole(role)) {
     return { ok: false, error: 'Permissão negada. Apenas administradores da empresa.', status: 403 };
+  }
+  if (!privilegedProfileStatusDecision(data.status).allow) {
+    return { ok: false, error: 'Permissão negada.', status: 403 };
   }
   const tenantId = resolveUsersTenantId(data);
   if (!tenantId && !platform) {

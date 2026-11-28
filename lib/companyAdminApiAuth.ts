@@ -30,7 +30,7 @@ export type CompanyAdminAuthDeps = {
   assertSuperAdmin: (
     supabaseAdmin: SupabaseClient,
     userId?: string | null,
-  ) => Promise<{ ok: boolean; error?: string }>;
+  ) => Promise<{ ok: boolean; error?: string; status?: number }>;
 };
 
 export function isCompanyAdminApiPath(pathname: string): boolean {
@@ -98,7 +98,11 @@ export async function authorizeCompanyAdminRequest(
 
   const auth = await deps.assertSuperAdmin(supabaseAdmin, user.id);
   if (!auth.ok) {
-    return { ok: false, status: 403, body: companyAdminForbiddenJson() };
+    return {
+      ok: false,
+      status: auth.status === 503 ? 503 : 403,
+      body: auth.status === 503 ? companyAdminUnavailableJson() : companyAdminForbiddenJson(),
+    };
   }
 
   return { ok: true, userId: user.id, supabaseAdmin };

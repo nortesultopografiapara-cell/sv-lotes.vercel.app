@@ -6,7 +6,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { parseCustomMonthlyPrice } from '@/lib/companyPricing';
 import { buildCompanySubscriptionDatePayload } from '@/lib/companySubscriptionDates';
-import { isPlatformAdmin } from '@/lib/rls';
+import { isServerPlatformAdminRole } from '@/lib/security/platformAdminRole';
+import { privilegedProfileStatusDecision } from '@/lib/security/privilegedCallerStatus';
 import {
   buildCompanyLimitsDbWritePayload,
   buildManualLimitsFromForm,
@@ -300,11 +301,14 @@ export async function assertMasterCanUpdateCompany(
 ): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
   const { data: caller, error: callerErr } = await supabaseAdmin
     .from('users')
-    .select('role')
+    .select('role, status')
     .eq('id', userId)
-    .single();
+    .maybeSingle();
 
-  if (callerErr || !isPlatformAdmin(caller?.role)) {
+  if (callerErr) {
+    return { ok: false, status: 503, error: 'Não foi possível confirmar a autorização.' };
+  }
+  if (!caller || !isServerPlatformAdminRole(caller.role) || !privilegedProfileStatusDecision(caller.status).allow) {
     return {
       ok: false,
       status: 403,

@@ -4,10 +4,12 @@
  * Em produção, o gancho de teste não pode ser instalado.
  */
 import { createServiceSupabase } from '@/lib/apiSuperAdmin';
+import { isServerPlatformAdminRole, SERVER_PLATFORM_ADMIN_ROLE } from '@/lib/security/platformAdminRole';
+import { privilegedProfileStatusDecision } from '@/lib/security/privilegedCallerStatus';
 import { sessionCallerDecision } from '@/lib/security/usersIdentityGuard';
 import { getRequestAuthUser } from '@/lib/supabase/server';
 
-export const PLATFORM_ADMIN_ROLE = 'SUPER_ADMIN';
+export const PLATFORM_ADMIN_ROLE = SERVER_PLATFORM_ADMIN_ROLE;
 
 export type PlatformCaller = {
   role: string;
@@ -96,10 +98,10 @@ export async function authorizePlatformAdminRequest(
     }
     return { ok: false, status: 403, error: 'Permissão negada.' };
   }
-  if (String(loaded.caller.status || 'ACTIVE').toUpperCase() === 'INACTIVE') {
+  if (!privilegedProfileStatusDecision(loaded.caller.status).allow) {
     return { ok: false, status: 403, error: 'Permissão negada.' };
   }
-  if (String(loaded.caller.role || '').trim().toUpperCase() !== PLATFORM_ADMIN_ROLE) {
+  if (!isServerPlatformAdminRole(loaded.caller.role)) {
     return { ok: false, status: 403, error: 'Permissão negada.' };
   }
   return { ok: true, userId: user.id, role: PLATFORM_ADMIN_ROLE };

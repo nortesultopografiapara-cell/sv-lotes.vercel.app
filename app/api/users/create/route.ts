@@ -6,7 +6,7 @@ import {
   isCompanyAdminAccessLevel,
 } from '@/lib/brokerAccessLevels';
 import { canCreateBroker } from '@/lib/saasPlanEnforcement';
-import { isPlatformAdmin } from '@/lib/rls';
+import { isServerPlatformAdminRole } from '@/lib/security/platformAdminRole';
 import { authorizeBrokerCreate } from '@/lib/security/usersIdentityGuard';
 import { getRequestAuthUser } from '@/lib/supabase/server';
 import { normalizeUserRole } from '@/lib/rolePermissions';
@@ -15,6 +15,15 @@ export async function POST(req: Request) {
   let authUserId: string | null = null;
   let isExisting = false;
   let serviceAdmin: { auth: { admin: { deleteUser: (id: string) => Promise<unknown> } } } | null = null;
+
+  const { user: caller, configError: authConfigError } = await getRequestAuthUser(req);
+  if (!caller?.id) {
+    const invalid = Boolean(authConfigError && /token inválido|sessão inválida/i.test(authConfigError));
+    return NextResponse.json(
+      { error: invalid ? 'Sessão inválida.' : 'Não autenticado.', code: 'UNAUTHORIZED' },
+      { status: 401 },
+    );
+  }
 
   try {
     const body = await req.json();
@@ -37,11 +46,6 @@ export async function POST(req: Request) {
       throw new Error('O tenantId é obrigatório para cadastrar um corretor.');
     }
 
-    const { user: caller, configError: authConfigError } = await getRequestAuthUser(req);
-    if (!caller?.id) {
-      return NextResponse.json({ error: authConfigError || 'Sessão expirada.' }, { status: 401 });
-    }
-
     if (!process.env.SUPABASE_SERVICE_ROLE_KEY || !process.env.NEXT_PUBLIC_SUPABASE_URL) {
       return NextResponse.json({ error: 'Service role não configurada.' }, { status: 500 });
     }
@@ -53,16 +57,20 @@ export async function POST(req: Request) {
     );
     serviceAdmin = admin;
 
-    const { data: profile } = await admin
+    const { data: profile, error: profileError } = await admin
       .from('users')
-      .select('role, tenant_id, company_id')
+      .select('role, status, tenant_id, company_id')
       .eq('id', caller.id)
       .maybeSingle();
+    if (profileError) {
+      return NextResponse.json({ error: 'Não foi possível confirmar a autorização.' }, { status: 503 });
+    }
     const callerRole = normalizeUserRole(profile?.role);
     const callerTenantId = profile?.tenant_id || profile?.company_id || null;
     const gate = authorizeBrokerCreate({
       sessionUserId: caller.id,
       callerRole,
+      callerStatus: profile?.status,
       callerTenantId,
       requestedTenantId: tenantId,
     });
@@ -72,7 +80,7 @@ export async function POST(req: Request) {
         { status: gate.status },
       );
     }
-    const skipBrokerLimit = isPlatformAdmin(callerRole);
+    const skipBrokerLimit = isServerPlatformAdminRole(callerRole);
     if (!skipBrokerLimit) {
       const enforcement = await canCreateBroker(admin, tenantId, {
         isPlatformAdmin: false,
