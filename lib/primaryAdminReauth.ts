@@ -8,7 +8,7 @@ import {
   evaluatePrimaryAdminCandidate,
   type PrimaryAdminCandidateInput,
 } from '@/lib/companyPrimaryAdmin';
-import { isPlatformAdmin } from '@/lib/rls';
+import { isServerPlatformAdminRole } from '@/lib/security/platformAdminRole';
 import { isTenantEnterpriseAdminRole } from '@/lib/rolePermissions';
 import {
   peekMemoryRateLimit,
@@ -271,7 +271,7 @@ export async function resolvePrimaryAdminForOperator(
   if (
     scopedCompanyId &&
     operator?.id &&
-    isPlatformAdmin(operator.role) &&
+    isServerPlatformAdminRole(operator.role) &&
     isActiveStatus(operator.status)
   ) {
     tenantId = scopedCompanyId;

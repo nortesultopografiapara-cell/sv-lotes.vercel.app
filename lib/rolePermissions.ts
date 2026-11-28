@@ -1,4 +1,5 @@
 import { isPlatformAdmin } from '@/lib/rls';
+import { isServerPlatformAdminRole } from '@/lib/security/platformAdminRole';
 
 export const BROKER_ROLES = ['BROKER', 'CORRETOR'] as const;
 export const OWNER_ROLES = ['OWNER'] as const;
@@ -102,15 +103,15 @@ export function canAccessAdminDashboard(role?: string | null): boolean {
 export function canManageGisProject(role?: string | null): boolean {
   if (isBrokerRole(role) || isOwnerRole(role)) return false;
   const normalized = normalizeUserRole(role);
-  if (isPlatformAdmin(normalized)) return true;
-  return (ENTERPRISE_ADMIN_ROLES as readonly string[]).includes(normalized);
+  if (isServerPlatformAdminRole(normalized)) return true;
+  return isTenantEnterpriseAdminRole(normalized);
 }
 
 /** ADMIN da empresa ou SUPER_ADMIN (incl. impersonation) — gestão de sócios/proprietários. */
 export function canManageOwners(role?: string | null): boolean {
   if (isBrokerRole(role) || isOwnerRole(role)) return false;
   const normalized = normalizeUserRole(role);
-  if (isPlatformAdmin(normalized)) return true;
+  if (isServerPlatformAdminRole(normalized)) return true;
   return isTenantEnterpriseAdminRole(normalized);
 }
 

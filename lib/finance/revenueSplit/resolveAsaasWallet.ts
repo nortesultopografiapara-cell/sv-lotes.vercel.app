@@ -7,13 +7,13 @@ import {
   sanitizeAsaasPublicError,
 } from '@/lib/finance/asaasWalletId';
 import { loadAsaasApiKeyForFinancialAccount } from '@/lib/finance/companyFinancialAccountRepository';
-import { isPlatformAdmin } from '@/lib/rls';
+import { isServerPlatformAdminRole } from '@/lib/security/platformAdminRole';
 import { isTenantEnterpriseAdminRole } from '@/lib/rolePermissions';
 import { RevenueSplitError, type FinancialAccountProviderDestination, type RevenueSplitActor } from './types';
 import { assertCanManageRevenueSplit } from './permissions';
 
 export function canResolveAsaasWallet(role?: string | null): boolean {
-  return isTenantEnterpriseAdminRole(role) || isPlatformAdmin(role);
+  return isTenantEnterpriseAdminRole(role) || isServerPlatformAdminRole(role);
 }
 
 export type ResolvedAsaasWalletView = {

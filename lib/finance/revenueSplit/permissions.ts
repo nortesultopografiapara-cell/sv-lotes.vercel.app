@@ -1,4 +1,4 @@
-import { isPlatformAdmin } from '@/lib/rls';
+import { isServerPlatformAdminRole } from '@/lib/security/platformAdminRole';
 import type { OwnerProjectAccessRow } from '@/lib/ownerProjectAccess';
 import {
   canManageRevenueSplit,
@@ -51,7 +51,7 @@ export function assertCanManageRevenueSplit(actor: RevenueSplitActor, companyId:
       'Apenas administradores da empresa podem gerenciar a Distribuição de Recebimentos.',
     );
   }
-  if (!isPlatformAdmin(actor.role) && actorCompanyId !== targetCompanyId) {
+  if (!isServerPlatformAdminRole(actor.role) && actorCompanyId !== targetCompanyId) {
     throw new RevenueSplitError('TENANT_MISMATCH', 'Não é permitido alterar Split de outra empresa.');
   }
 }

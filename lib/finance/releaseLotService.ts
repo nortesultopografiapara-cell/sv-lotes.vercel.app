@@ -82,7 +82,8 @@ import {
   type SaleReleaseSettlementRow,
 } from '@/lib/finance/saleReleaseSettlement';
 import { logLotAuditEvent } from '@/lib/lotAudit';
-import { isPlatformAdmin, tenantOrClause } from '@/lib/rls';
+import { tenantOrClause } from '@/lib/rls';
+import { isServerPlatformAdminRole } from '@/lib/security/platformAdminRole';
 import {
   isTenantEnterpriseAdminRole,
   normalizeUserRole,
@@ -472,7 +473,7 @@ type ChargeRow = {
 
 function assertCanReleaseLot(role?: string | null): void {
   const normalized = normalizeUserRole(role);
-  if (isPlatformAdmin(normalized) || isTenantEnterpriseAdminRole(normalized)) {
+  if (isServerPlatformAdminRole(normalized) || isTenantEnterpriseAdminRole(normalized)) {
     return;
   }
   throw releaseErr(
@@ -563,7 +564,7 @@ async function assertLotTenantAccess(
     profile.tenant_id || (profile as { company_id?: string }).company_id || '',
   ).trim();
   const role = normalizeUserRole(profile.role);
-  if (!isPlatformAdmin(role) && callerTenant && callerTenant !== companyId) {
+  if (!isServerPlatformAdminRole(role) && callerTenant && callerTenant !== companyId) {
     throw releaseErr('Sem permissão para este lote.', 403, 'CROSS_TENANT', 'auth');
   }
 

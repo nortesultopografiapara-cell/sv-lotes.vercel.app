@@ -14,7 +14,7 @@ import {
   type PrimaryAdminVerifyResult,
 } from '@/lib/primaryAdminReauth';
 import { evaluatePrimaryAdminCandidate } from '@/lib/companyPrimaryAdmin';
-import { isPlatformAdmin } from '@/lib/rls';
+import { isServerPlatformAdminRole } from '@/lib/security/platformAdminRole';
 import {
   isBrokerRole,
   isOwnerRole,
@@ -234,7 +234,7 @@ export type VendorSignAuthDeps = PrimaryAdminReauthDeps & {
 export function canRequestInternalVendorSign(role?: string | null): boolean {
   if (isOwnerRole(role) || isBrokerRole(role)) return false;
   if (isTenantEnterpriseAdminRole(role)) return true;
-  if (isPlatformAdmin(role)) return true;
+  if (isServerPlatformAdminRole(role)) return true;
   return false;
 }
 
@@ -580,7 +580,7 @@ export async function previewInternalVendorSignAuthorization(
   const contract = await deps.loadContract(input.contractId);
   const tenantId = contractTenantId(contract);
   if (!contract?.id || !tenantId) return { ok: false, code: 'not_found' };
-  if (!isPlatformAdmin(op.role) && op.operatorTenantId !== tenantId) {
+  if (!isServerPlatformAdminRole(op.role) && op.operatorTenantId !== tenantId) {
     return { ok: false, code: 'wrong_tenant' };
   }
 
@@ -660,7 +660,7 @@ export async function authorizeAndExecuteInternalVendorSign(
       },
     };
   }
-  if (!isPlatformAdmin(op.role) && op.operatorTenantId !== tenantId) {
+  if (!isServerPlatformAdminRole(op.role) && op.operatorTenantId !== tenantId) {
     return {
       result: {
         ok: false,

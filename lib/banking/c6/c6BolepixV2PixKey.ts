@@ -8,7 +8,7 @@
 import { createHash } from 'node:crypto';
 import { C6_BOLEPIX_V2_CONFIG_WRITES_ENABLED } from '@/lib/banking/c6/c6BolepixV2OpenApi';
 import { decryptBankingSecret, encryptBankingSecret } from '@/lib/banking/credentialsCrypto';
-import { isPlatformAdmin } from '@/lib/rls';
+import { isServerPlatformAdminRole } from '@/lib/security/platformAdminRole';
 import { isTenantEnterpriseAdminRole } from '@/lib/rolePermissions';
 import {
   C6BolepixV2ValidationError,
@@ -127,7 +127,7 @@ export function evaluateC6BolepixPixKeyRegistration(input: {
   replace: boolean;
   existing: boolean;
 }): { allowed: true } | { allowed: false; status: number; reason: string } {
-  if (!isTenantEnterpriseAdminRole(input.role) && !isPlatformAdmin(input.role)) {
+  if (!isTenantEnterpriseAdminRole(input.role) && !isServerPlatformAdminRole(input.role)) {
     return {
       allowed: false,
       status: 403,
