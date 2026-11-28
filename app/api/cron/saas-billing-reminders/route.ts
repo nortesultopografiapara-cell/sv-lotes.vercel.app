@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createServiceSupabase } from '@/lib/apiSuperAdmin';
 import { BRAZIL_TIMEZONE, todayBrazilIsoDate } from '@/lib/companySubscriptionDates';
+import { isExecutionEnvironmentBlockingRealOutbound } from '@/lib/homolog/executionEnvironment';
 import { describeCronAuthFailure, isCronSecretValid } from '@/lib/saasCronAuth';
 import { runSaasBillingReminders } from '@/lib/saasBillingReminders';
 
@@ -21,6 +22,9 @@ async function handleCron(request: Request) {
       },
       { status: 401 },
     );
+  }
+  if (isExecutionEnvironmentBlockingRealOutbound()) {
+    return NextResponse.json({ ok: false, skipped: true, reason: 'outbound-blocked' }, { status: 403 });
   }
 
   const { client: supabaseAdmin, error: configError } = createServiceSupabase();
