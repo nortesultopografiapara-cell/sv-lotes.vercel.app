@@ -144,7 +144,8 @@ function testMiddlewareAndPublicRoutes() {
   assert(mw.includes("'/api/payments/webhook'"), 'webhook público');
   assert(mw.includes("'/portal-cliente'"), 'portal público');
   assert(mw.includes("'/api/company-lookup'"), 'company-lookup público');
-  assert(mw.includes("'/api/setup'"), 'setup permanece na lista pública deste hotfix');
+  assert(!publicBlock.includes("'/api/setup'"), 'setup saiu da lista pública');
+  assert(mw.includes('isAdminApiAnonymousJsonPath'), 'setup anônimo responde 401 JSON');
   assert(mw.includes('isBulkRegeneratePath'), 'middleware usa helper');
   assert(mw.includes('bulkRegenerateUnauthorizedJson'), 'middleware 401 anônimo');
   assert(read('lib/bulkContractRegenerateAuth.ts').includes('Não autenticado.'), 'mensagem 401 segura');

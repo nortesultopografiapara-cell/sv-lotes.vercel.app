@@ -15,6 +15,7 @@ import {
   companyAdminUnauthorizedJson,
   isCompanyAdminApiPath,
 } from '@/lib/companyAdminApiAuth';
+import { adminApiAnonymousJson, isAdminApiAnonymousJsonPath } from '@/lib/security/adminApiAnonymous';
 
 export async function middleware(request: NextRequest) {
   let response = NextResponse.next({
@@ -86,7 +87,6 @@ export async function middleware(request: NextRequest) {
     '/redefinir-senha',
     '/auth/callback',
     '/verify-email',
-    '/api/setup',
     '/api/payments/webhook',
     '/api/finance/asaas/company-webhook',
     '/api/finance/inter/webhook/internal',
@@ -122,6 +122,10 @@ export async function middleware(request: NextRequest) {
   if (isRecoveryLock && workspaceBlockedDuringRecovery(url.pathname, true)) {
     url.pathname = PASSWORD_RECOVERY_RESET_PATH;
     return NextResponse.redirect(url);
+  }
+
+  if (!user && isAdminApiAnonymousJsonPath(url.pathname)) {
+    return NextResponse.json(adminApiAnonymousJson(), { status: 401 });
   }
 
   // Regeneração em massa e APIs admin de empresas: nunca públicas. Anônimo recebe 401 JSON.
