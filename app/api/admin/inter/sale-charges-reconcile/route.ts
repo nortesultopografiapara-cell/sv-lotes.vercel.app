@@ -6,6 +6,7 @@
  * GET /api/admin/inter/sale-charges-reconcile?companyId=&saleId=
  */
 import { NextResponse } from 'next/server';
+import { isExecutionEnvironmentBlockingRealOutbound } from '@/lib/homolog/executionEnvironment';
 import { isServerPlatformAdminRole } from '@/lib/security/platformAdminRole';
 import { normalizeUserRole } from '@/lib/rolePermissions';
 import {
@@ -45,6 +46,9 @@ export async function GET(request: Request) {
   const role = normalizeUserRole(profile?.role);
   if (!isServerPlatformAdminRole(role)) {
     return NextResponse.json({ error: 'Permissão negada.' }, { status: 403 });
+  }
+  if (isExecutionEnvironmentBlockingRealOutbound()) {
+    return NextResponse.json({ ok: false, skipped: true, reason: 'outbound-blocked' }, { status: 403 });
   }
 
   const url = new URL(request.url);
