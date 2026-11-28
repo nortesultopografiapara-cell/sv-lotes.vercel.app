@@ -304,6 +304,9 @@ async function main(): Promise<void> {
     zapiToken: process.env.ZAPI_INSTANCE_TOKEN,
     asaas: process.env.ASAAS_ENV,
     cron: process.env.CRON_SECRET,
+    anon: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+    service: process.env.SUPABASE_SERVICE_ROLE_KEY,
+    privateUrl: process.env.SUPABASE_URL,
   };
   const restore = () => {
     const assign = (key: string, value: string | undefined) => {
@@ -317,6 +320,9 @@ async function main(): Promise<void> {
     assign('ZAPI_INSTANCE_TOKEN', saved.zapiToken);
     assign('ASAAS_ENV', saved.asaas);
     assign('CRON_SECRET', saved.cron);
+    assign('NEXT_PUBLIC_SUPABASE_ANON_KEY', saved.anon);
+    assign('SUPABASE_SERVICE_ROLE_KEY', saved.service);
+    assign('SUPABASE_URL', saved.privateUrl);
   };
 
   try {
@@ -342,17 +348,31 @@ async function main(): Promise<void> {
     );
 
     process.env.VERCEL_ENV = 'production';
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = jwt('anon', PRODUCTION_PROJECT_REF);
+    process.env.SUPABASE_SERVICE_ROLE_KEY = jwt('service_role', PRODUCTION_PROJECT_REF);
     called = false;
     const productionSend = await sendText({ phone: '5599999999999', message: 'teste ficticio' });
-    assert('production da Vercel mantém o caminho do WhatsApp', productionSend.ok === true && called === true);
+    assert('production validada mantém o caminho do WhatsApp', productionSend.ok === true && called === true);
+
+    process.env.SUPABASE_SERVICE_ROLE_KEY = jwt('service_role', DEVELOP_PROJECT_REF);
+    called = false;
+    const divergentSend = await sendText({ phone: '5599999999999', message: 'teste ficticio' });
+    assert(
+      'production com chave divergente não envia WhatsApp',
+      divergentSend.ok === false && called === false,
+    );
+    process.env.SUPABASE_SERVICE_ROLE_KEY = jwt('service_role', PRODUCTION_PROJECT_REF);
 
     delete process.env.VERCEL_ENV;
     delete process.env.NODE_ENV;
     called = false;
     const localScriptSend = await sendText({ phone: '5599999999999', message: 'teste ficticio' });
     assert(
-      'processo sem ambiente não ganha bloqueio novo',
-      isExecutionEnvironmentBlockingRealOutbound() === false && localScriptSend.ok === true && called === true,
+      'processo sem ambiente fica fechado',
+      isExecutionEnvironmentBlockingRealOutbound() === true &&
+        localScriptSend.ok === false &&
+        localScriptSend.error === HOMOLOG_OUTBOUND_BLOCKED_MESSAGE &&
+        called === false,
     );
 
     process.env.VERCEL_ENV = 'preview';
@@ -376,9 +396,23 @@ async function main(): Promise<void> {
     assert('Asaas live não dispara no preview', liveBlocked && called === false);
 
     process.env.VERCEL_ENV = 'production';
+    process.env.NEXT_PUBLIC_SUPABASE_URL = host(PRODUCTION_PROJECT_REF);
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = jwt('anon', PRODUCTION_PROJECT_REF);
+    process.env.SUPABASE_SERVICE_ROLE_KEY = jwt('service_role', PRODUCTION_PROJECT_REF);
     called = false;
     await asaasCompanyFetch('fake-live-key', 'PRODUCTION', '/myAccount');
-    assert('Asaas live na production da Vercel segue o fluxo existente', called === true);
+    assert('Asaas live na production validada segue o fluxo existente', called === true);
+
+    delete process.env.VERCEL_ENV;
+    called = false;
+    let unknownBlocked = false;
+    try {
+      await asaasCompanyFetch('fake-live-key', 'PRODUCTION', '/myAccount');
+    } catch (error) {
+      unknownBlocked = error instanceof Error && error.message === HOMOLOG_OUTBOUND_BLOCKED_MESSAGE;
+    }
+    assert('Asaas com VERCEL_ENV ausente não chama a rede', unknownBlocked && called === false);
+    process.env.VERCEL_ENV = 'production';
 
     process.env.VERCEL_ENV = 'preview';
     const sandboxC6 = isC6RemoteOperationBlocked('SANDBOX', host(DEVELOP_PROJECT_REF));
@@ -405,6 +439,30 @@ async function main(): Promise<void> {
       cronResponse.status === 403 && cronBody.reason === 'outbound-blocked',
     );
     delete process.env.CRON_SECRET;
+
+    process.env.VERCEL_ENV = 'preview';
+    const diag = await import('../app/api/cron/reconcile-meneses-canaa-charges/route');
+    const diagResponse = await diag.GET(
+      new Request('http://127.0.0.1/api/cron/reconcile-meneses-canaa-charges', {
+        headers: { 'x-diag-token': 'sv-lotes-reconcile-canaa-20260716' },
+      }),
+    );
+    const diagBody = (await diagResponse.json()) as { reason?: string };
+    assert(
+      'recuperação Menezes/Canaã no preview não inicia',
+      diagResponse.status === 403 && diagBody.reason === 'outbound-blocked',
+    );
+
+    const { canManageRevenueSplit } = await import('../lib/rolePermissions');
+    const { isServerPlatformAdminRole } = await import('../lib/security/platformAdminRole');
+    assert(
+      'alias não autoriza split nem plataforma',
+      isServerPlatformAdminRole('MASTER_ADMIN') === false &&
+        isServerPlatformAdminRole('MASTER-ADMIN') === false &&
+        isServerPlatformAdminRole('SUPER_ADMIN') === true &&
+        canManageRevenueSplit('MASTER_ADMIN') === false &&
+        canManageRevenueSplit('ADMIN') === true,
+    );
 
     globalThis.fetch = originalFetch;
   } finally {
