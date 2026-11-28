@@ -8,11 +8,13 @@ import { isServerPlatformAdminRole } from '@/lib/security/platformAdminRole';
 import { privilegedProfileStatusDecision } from '@/lib/security/privilegedCallerStatus';
 import { sessionCallerDecision } from '@/lib/security/usersIdentityGuard';
 import { USERS_CALLER_SELECT, resolveUsersTenantId } from '@/lib/ownersAdmin';
+import { serviceClientGate } from '@/lib/security/supabaseProjectGuard';
 import { getRequestAuthUser } from '@/lib/supabase/server';
 
 export const runtime = 'nodejs';
 
 function createServiceSupabase(): SupabaseClient | null {
+  if (!serviceClientGate(process.env).ok) return null;
   if (!process.env.SUPABASE_SERVICE_ROLE_KEY || !process.env.NEXT_PUBLIC_SUPABASE_URL) {
     return null;
   }

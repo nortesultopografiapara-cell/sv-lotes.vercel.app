@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { isServerPlatformAdminRole } from '@/lib/security/platformAdminRole';
 import { privilegedProfileStatusDecision } from '@/lib/security/privilegedCallerStatus';
+import { serviceClientGate } from '@/lib/security/supabaseProjectGuard';
 import { getRequestAuthUser } from '@/lib/supabase/server';
 
 // Serves private Supabase Storage files
@@ -19,6 +20,8 @@ export async function GET(req: NextRequest) {
     return new NextResponse(status === 401 ? 'Sessão expirada.' : 'Serviço de autenticação indisponível.', { status });
   }
 
+  const serviceGate = serviceClientGate(process.env);
+  if (!serviceGate.ok) return new NextResponse(serviceGate.error, { status: 503 });
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!supabaseUrl || !supabaseServiceKey) {

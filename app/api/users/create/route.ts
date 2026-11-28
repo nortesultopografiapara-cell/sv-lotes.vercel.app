@@ -8,6 +8,7 @@ import {
 import { canCreateBroker } from '@/lib/saasPlanEnforcement';
 import { isServerPlatformAdminRole } from '@/lib/security/platformAdminRole';
 import { authorizeBrokerCreate } from '@/lib/security/usersIdentityGuard';
+import { serviceClientGate } from '@/lib/security/supabaseProjectGuard';
 import { getRequestAuthUser } from '@/lib/supabase/server';
 import { normalizeUserRole } from '@/lib/rolePermissions';
 
@@ -46,8 +47,9 @@ export async function POST(req: Request) {
       throw new Error('O tenantId é obrigatório para cadastrar um corretor.');
     }
 
-    if (!process.env.SUPABASE_SERVICE_ROLE_KEY || !process.env.NEXT_PUBLIC_SUPABASE_URL) {
-      return NextResponse.json({ error: 'Service role não configurada.' }, { status: 500 });
+    const serviceGate = serviceClientGate(process.env);
+    if (!serviceGate.ok) {
+      return NextResponse.json({ error: serviceGate.error }, { status: 503 });
     }
 
     const admin = createClient(
