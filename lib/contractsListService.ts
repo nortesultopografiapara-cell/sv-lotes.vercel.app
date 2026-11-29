@@ -287,28 +287,11 @@ export async function loadContractsListForTenant(
 
   if (!tenantId) {
     if (isPlatformAdmin) {
-      const select = CONTRACT_LIST_SELECT_CORE;
-      const res = await supabase
-        .from('contracts')
-        .select(select)
-        .order('created_at', { ascending: false });
-      logContractsList('query', {
-        label: 'admin_sem_filtro',
-        count: res.data?.length ?? 0,
-        error: res.error?.message ?? null,
-      });
-      if (res.error) {
-        return { rows: [], selectUsed: select, error: res.error.message };
-      }
-      const adminRows = (res.data as Record<string, unknown>[]) ?? [];
-      const enrichedAdmin = await enrichContractsListWithProcessSignatureStatus(
-        supabase,
-        adminRows,
-      );
+      logContractsList('admin_sem_empresa', { isPlatformAdmin: true });
       return {
-        rows: enrichedAdmin,
-        selectUsed: select,
-        error: null,
+        rows: [],
+        selectUsed: CONTRACT_LIST_SELECT_CORE,
+        error: 'Selecione uma empresa no console master para listar os contratos.',
       };
     }
     return { rows: [], selectUsed: CONTRACT_LIST_SELECT_CORE, error: null };
