@@ -5,6 +5,7 @@
 
 import { HOMOLOG_OUTBOUND_BLOCKED_MESSAGE, isDevelopHomologRuntime } from '@/lib/homolog/env';
 import { isExecutionEnvironmentBlockingRealOutbound } from '@/lib/homolog/executionEnvironment';
+import { assertConfirmedLiveExternalCall } from '@/lib/security/supabaseProjectGuard';
 
 export const ZAPI_SEND_TEXT_BASE_URL = 'https://api.z-api.io';
 
@@ -293,6 +294,7 @@ export async function sendText(input: ZapiSendTextInput): Promise<ZapiSendTextRe
   if (isDevelopHomologRuntime() || isExecutionEnvironmentBlockingRealOutbound()) {
     return { ok: false, error: HOMOLOG_OUTBOUND_BLOCKED_MESSAGE };
   }
+  await assertConfirmedLiveExternalCall();
   const config = getZapiConfigStatus();
   if (!config.ready) {
     return { ok: false, error: 'Z-API não configurada.' };

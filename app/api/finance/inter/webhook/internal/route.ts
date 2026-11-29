@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import { createServiceSupabase } from '@/lib/apiSuperAdmin';
 import { HOMOLOG_OUTBOUND_BLOCKED_MESSAGE, isDevelopHomologRuntime } from '@/lib/homolog/env';
 import {
   getInterWebhookHmacSecretFromEnv,
@@ -9,18 +9,14 @@ import {
   extractInterCallbackItems,
   processInterWebhookCallbackItem,
 } from '@/lib/banking/inter/interWebhookProcessor';
-import { serviceClientGate } from '@/lib/security/supabaseProjectGuard';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 function getAdmin() {
-  const gate = serviceClientGate(process.env);
-  if (!gate.ok) throw Object.assign(new Error(gate.error), { statusCode: 503 });
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !key) throw new Error('Supabase admin não configurado.');
-  return createClient(url, key, { auth: { persistSession: false } });
+  const { client, error } = createServiceSupabase();
+  if (!client) throw Object.assign(new Error(error || 'Supabase admin não configurado.'), { statusCode: 503 });
+  return client;
 }
 
 /**

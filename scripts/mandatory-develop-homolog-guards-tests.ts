@@ -165,15 +165,16 @@ async function testDevelopBlocksOutbound(): Promise<void> {
     process.env.BANKING_MODULE_ENABLED = 'true';
     assert('flag production continua ligada', isBankingModuleEnabled() === true);
     called = false;
-    globalThis.fetch = (async () => {
-      called = true;
-      return new Response('{}', {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      });
-    }) as typeof fetch;
-    await asaasCompanyFetch('test-key', 'SANDBOX', '/myAccount');
-    assert('asaas company segue liberado fora do develop', called === true);
+    let blockedOutsideDevelop = false;
+    try {
+      await asaasCompanyFetch('test-key', 'SANDBOX', '/myAccount');
+    } catch (err) {
+      blockedOutsideDevelop = err instanceof Error && err.message.includes('homologação');
+    }
+    assert(
+      'asaas company fora da production validada não chama a rede',
+      blockedOutsideDevelop && called === false,
+    );
   } finally {
     globalThis.fetch = prevFetch;
     if (prevUrl === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_URL;

@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { BankEnvironment } from '@/lib/banking/types';
 import { assertHomologOutboundAllowed } from '@/lib/homolog/env';
 import { assertLiveExternalCallAllowed } from '@/lib/homolog/executionEnvironment';
+import { assertConfirmedLiveExternalCall } from '@/lib/security/supabaseProjectGuard';
 import {
   getCompanyAsaasIntegrationConfig,
   loadAsaasApiKeyForEnvironment,
@@ -75,6 +76,7 @@ export async function runAsaasTestConnection(
   try {
     assertHomologOutboundAllowed();
     assertLiveExternalCallAllowed();
+    await assertConfirmedLiveExternalCall();
     const res = await fetch(`${asaasApiBaseUrl(config.environment)}/myAccount`, {
       headers: {
         'Content-Type': 'application/json',

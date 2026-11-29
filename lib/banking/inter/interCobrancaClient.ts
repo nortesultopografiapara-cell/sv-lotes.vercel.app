@@ -18,6 +18,7 @@ import {
   isProductionSupabaseRuntime,
 } from '@/lib/homolog/env';
 import { assertLiveExternalCallAllowed } from '@/lib/homolog/executionEnvironment';
+import { assertConfirmedLiveExternalCall } from '@/lib/security/supabaseProjectGuard';
 
 export type InterCobrancaDetail = {
   codigoSolicitacao: string;
@@ -433,6 +434,7 @@ async function authorizedRequest(
 }> {
   assertHomologOutboundAllowed();
   assertLiveExternalCallAllowed();
+  await assertConfirmedLiveExternalCall();
   const token = await requestInterAccessToken(creds, { fetchFn: options?.fetchFn });
   if (!token.ok) {
     throw new Error(token.message);

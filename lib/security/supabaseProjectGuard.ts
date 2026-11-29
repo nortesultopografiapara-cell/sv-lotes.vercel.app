@@ -290,6 +290,37 @@ export function classifyProbeFailure(error: unknown, abortedByTimeout: boolean):
   return 'fetch-error';
 }
 
+export function isPrivilegedOpenApiCatalog(body: string): boolean {
+  const sample = String(body || '').slice(0, 256);
+  return /"(?:swagger|openapi)"\s*:/.test(sample);
+}
+
+async function readProbePrefix(response: Response, limit: number): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) return '';
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < limit) {
+      const step = await reader.read();
+      if (step.done || !step.value) break;
+      chunks.push(step.value);
+      total += step.value.byteLength;
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  const merged = new Uint8Array(Math.min(total, limit));
+  let offset = 0;
+  for (const chunk of chunks) {
+    const take = Math.min(chunk.byteLength, limit - offset);
+    if (take <= 0) break;
+    merged.set(chunk.subarray(0, take), offset);
+    offset += take;
+  }
+  return new TextDecoder().decode(merged);
+}
+
 export function classifyProbeHttpStatus(status: number): ProbeStatus {
   if (status >= 200 && status < 300) return 'accepted';
   if (status === 301 || status === 302 || status === 303 || status === 307 || status === 308) return 'redirect';
@@ -344,8 +375,14 @@ async function probeSupabaseKeyOnce(url: string, key: string): Promise<ProbeStat
       headers,
       signal: controller.signal,
     });
-    await response.body?.cancel().catch(() => undefined);
-    return classifyProbeHttpStatus(response.status);
+    const status = classifyProbeHttpStatus(response.status);
+    const privileged = supabaseReadProbePath(value) === '/rest/v1/';
+    if (status !== 'accepted' || !privileged) {
+      await response.body?.cancel().catch(() => undefined);
+      return status;
+    }
+    const prefix = await readProbePrefix(response, 256);
+    return isPrivilegedOpenApiCatalog(prefix) ? 'accepted' : 'invalid-response';
   } catch (error) {
     return classifyProbeFailure(error, abortedByTimeout || controller.signal.aborted);
   } finally {
@@ -561,6 +598,28 @@ export function getSupabaseCredentialProbeStatus(env: NodeJS.ProcessEnv = proces
   if (status === 'accepted') return 'accepted';
   if (status === 'rejected') return 'rejected';
   return 'unavailable';
+}
+
+export async function ensureSupabaseProjectConfirmation(
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const structural = assessSupabaseProject(env);
+  if (!structural.ok) return { ok: false, error: structural.message };
+  const current = confirmedProbe(env);
+  if (current === 'accepted') return { ok: true };
+  if (current === 'rejected') {
+    return { ok: false, error: 'A chave privilegiada não foi aceita pelo projeto esperado.' };
+  }
+  const result = await validateSupabaseProject(env);
+  if (result.ok) return { ok: true };
+  return { ok: false, error: result.message };
+}
+
+export async function assertConfirmedLiveExternalCall(env: NodeJS.ProcessEnv = process.env): Promise<void> {
+  const { assertLiveExternalCallAllowed } = await import('@/lib/homolog/executionEnvironment');
+  assertLiveExternalCallAllowed(env);
+  const ready = await ensureSupabaseProjectConfirmation(env);
+  if (!ready.ok) throw new Error(ready.error);
 }
 
 function isDeployedVercelEnvironment(env: NodeJS.ProcessEnv): boolean {

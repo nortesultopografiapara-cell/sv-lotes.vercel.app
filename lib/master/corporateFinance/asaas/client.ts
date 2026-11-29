@@ -4,6 +4,7 @@
  */
 import { assertHomologOutboundAllowed } from '@/lib/homolog/env';
 import { assertLiveExternalCallAllowed } from '@/lib/homolog/executionEnvironment';
+import { assertConfirmedLiveExternalCall } from '@/lib/security/supabaseProjectGuard';
 import {
   requireCorporateAsaasApiKey,
   resolveCorporateAsaasEnvironment,
@@ -59,6 +60,7 @@ export async function corporateAsaasFetch<T>(
 ): Promise<T> {
   assertHomologOutboundAllowed();
   assertLiveExternalCallAllowed();
+  await assertConfirmedLiveExternalCall();
   const res = await fetch(`${baseUrl()}${path}`, {
     ...init,
     headers: { ...headers(), ...(init?.headers || {}) },
@@ -184,6 +186,7 @@ export async function corporateAsaasCancelPayment(
 ): Promise<{ ok: boolean; httpStatus: number; message: string }> {
   assertHomologOutboundAllowed();
   assertLiveExternalCallAllowed();
+  await assertConfirmedLiveExternalCall();
   const res = await fetch(
     `${baseUrl()}/payments/${encodeURIComponent(paymentId)}`,
     { method: 'DELETE', headers: headers() },

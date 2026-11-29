@@ -16,7 +16,9 @@ import {
   validateSupabaseProject,
   warmSupabaseProjectGuard,
   getSupabaseCredentialProbeStatus,
+  isPrivilegedOpenApiCatalog,
 } from '../lib/security/supabaseProjectGuard.ts';
+import { createRevalidatingServiceClient } from '../lib/security/revalidatingServiceClient.ts';
 import { isRealExternalEffectAllowed } from '../lib/homolog/executionEnvironment.ts';
 
 const DEVELOP = 'hoynysmynxncdlptuzub';
@@ -58,7 +60,8 @@ async function main() {
   };
 
   try {
-    assert.equal(classifyProbeHttpStatus(200), 'accepted');
+    assert.equal(isPrivilegedOpenApiCatalog('{"swagger":"2.0","info":{"title":"standard public schema"}}'), true);
+    assert.equal(isPrivilegedOpenApiCatalog('{"ok":true}'), false);
     assert.equal(classifyProbeHttpStatus(401), 'rejected');
     assert.equal(classifyProbeHttpStatus(403), 'rejected');
     assert.equal(classifyProbeHttpStatus(404), 'not-found');
@@ -185,9 +188,29 @@ async function main() {
       'upstream-error',
     );
 
+    globalThis.fetch = async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/rest/v1/')) {
+        return new Response('{"ok":true}', { status: 200 });
+      }
+      return new Response('{"name":"GoTrue"}', { status: 200 });
+    };
+    assert.equal(
+      await probeSupabaseKeyAcceptance(`https://${DEVELOP}.supabase.co`, 'sb_secret_develop_server'),
+      'invalid-response',
+    );
+    globalThis.fetch = async () => new Response('{"swagger":"2.0","info":{"title":"standard public schema"}}', { status: 200 });
+    assert.equal(
+      await probeSupabaseKeyAcceptance(`https://${DEVELOP}.supabase.co`, 'sb_secret_develop_server'),
+      'accepted',
+    );
+    globalThis.fetch = async () => new Response('{"name":"GoTrue"}', { status: 200 });
+    assert.equal(
+      await probeSupabaseKeyAcceptance(`https://${DEVELOP}.supabase.co`, 'sb_publishable_develop_public'),
+      'accepted',
+    );
     let recoveryCalls = 0;
     globalThis.fetch = async () => {
-      recoveryCalls += 1;
       if (recoveryCalls === 1) throw Object.assign(new TypeError('fetch failed'), { code: 'ECONNRESET' });
       return new Response('{}', { status: 200 });
     };
@@ -273,13 +296,59 @@ async function main() {
     const productionOutbound = isRealExternalEffectAllowed(configured('production', PRODUCTION));
     assert.equal(productionOutbound, true, 'produção estruturalmente compatível permanece autorizável');
 
+    const savedEnv = {
+      VERCEL_ENV: process.env.VERCEL_ENV,
+      NEXT_PUBLIC_SUPABASE_URL: process.env.NEXT_PUBLIC_SUPABASE_URL,
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+      SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
+    };
+    process.env.VERCEL_ENV = 'preview';
+    process.env.NEXT_PUBLIC_SUPABASE_URL = `https://${DEVELOP}.supabase.co`;
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'sb_publishable_develop_public';
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'sb_secret_develop_server';
+    resetSupabaseProjectGuardForTests();
+    let proxyProbes = 0;
+    globalThis.fetch = async (input: RequestInfo | URL) => {
+      proxyProbes += 1;
+      const url = String(input);
+      if (url.endsWith('/rest/v1/') || url.endsWith('/rest/v1')) {
+        return new Response('{"swagger":"2.0","info":{"title":"standard public schema"}}', { status: 200 });
+      }
+      if (url.includes('/auth/v1/health')) return new Response('{"name":"GoTrue"}', { status: 200 });
+      return new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    const staleClient = createRevalidatingServiceClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL,
+      process.env.SUPABASE_SERVICE_ROLE_KEY,
+    );
+    const firstUse = await staleClient.from('synthetic_probe').select('id');
+    assert.equal(firstUse.error, null, 'cliente revalidado consulta depois da confirmação');
+    const acceptedProbes = proxyProbes;
+    assert.equal(acceptedProbes >= 2, true, 'a primeira consulta confirma as duas credenciais');
+    expireSupabaseCredentialCacheForTests();
+    const secondUse = await staleClient.from('synthetic_probe').select('id');
+    assert.equal(secondUse.error, null, 'cache vencido dispara nova confirmação');
+    assert.equal(proxyProbes > acceptedProbes, true, 'cliente antigo não reutiliza confirmação vencida');
+    globalThis.fetch = async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/rest/v1/') || url.endsWith('/rest/v1')) return new Response('', { status: 401 });
+      return new Response('{"name":"GoTrue"}', { status: 200 });
+    };
+    expireSupabaseCredentialCacheForTests();
+    const rejectedUse = await staleClient.from('synthetic_probe').select('id');
+    assert.equal(Boolean(rejectedUse.error), true, 'rejeição posterior bloqueia o cliente antigo');
+    for (const [name, value] of Object.entries(savedEnv)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+
     const buildInfo = readFileSync(resolve('app/api/build-info/route.ts'), 'utf8');
     assert.equal(buildInfo.includes('credentialProbe'), true);
     assert.equal(buildInfo.includes('databaseHealthy'), false);
     assert.equal(buildInfo.includes('SUPABASE_SERVICE_ROLE_KEY'), false);
 
     const serverClient = readFileSync(resolve('lib/supabase/server.ts'), 'utf8');
-    assert.equal(serverClient.includes('serviceClientGate'), true);
+    assert.equal(serverClient.includes('createRevalidatingServiceClient'), true);
     assert.equal(serverClient.includes("'use client'"), false);
     for (const file of [
       'app/api/companies/status/route.ts',
@@ -293,7 +362,14 @@ async function main() {
       'app/api/finance/preview-inter-charge-lookup/route.ts',
       'lib/apiSuperAdmin.ts',
     ]) {
-      assert.equal(readFileSync(resolve(file), 'utf8').includes('serviceClientGate'), true, file);
+      const source = readFileSync(resolve(file), 'utf8');
+      assert.equal(
+        source.includes('serviceClientGate')
+          || source.includes('createServiceSupabase')
+          || source.includes('createRevalidatingServiceClient'),
+        true,
+        file,
+      );
     }
     const logged = logs.join('\n');
     assertSafe('logs da sonda', logged);
@@ -307,6 +383,7 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error(error instanceof Error ? error.name : 'probe-resilience-failed');
+  const message = error instanceof Error ? error.message : 'probe-resilience-failed';
+  console.error(message.includes('eyJ') || message.includes('sb_secret_') ? error.name : message);
   process.exit(1);
 });

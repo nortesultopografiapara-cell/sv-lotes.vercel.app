@@ -262,20 +262,20 @@ function testCanonicalHelpersReused() {
 
 function testSiblingCompanyRoutesNotChanged() {
   const status = read('app/api/companies/status/route.ts');
-  assert(status.includes('userId || callerId'), 'status ainda usa body.userId (fora deste hotfix)');
-  assert(!status.includes('authorizeCompanyAdminRequest'), 'status não foi alterado neste hotfix');
+  assert(status.includes('authorizePlatformAdminRequest'), 'status exige administrador de plataforma');
+  assert(!status.includes('authorizeCompanyAdminRequest'), 'status não usa o gate de criação');
 
   const update = read('app/api/companies/update/route.ts');
-  assert(update.includes('assertMasterCanUpdateCompany'), 'update permanece com helper próprio');
-  assert(!update.includes('authorizeCompanyAdminRequest'), 'update não foi alterado neste hotfix');
+  assert(update.includes('authorizePlatformAdminRequest'), 'update exige administrador de plataforma');
+  assert(!update.includes('authorizeCompanyAdminRequest'), 'update não usa o gate de criação');
 
   const del = read('app/api/companies/delete/route.ts');
   assert(del.includes('signInWithPassword'), 'delete permanente permanece com senha no body');
   assert(!del.includes('authorizeCompanyAdminRequest'), 'delete permanente não foi alterado');
 
   const report = read('app/api/companies/dependency-report/route.ts');
-  assert(!report.includes('authorizeCompanyAdminRequest'), 'dependency-report não foi alterado');
-  assert(report.includes('SUPABASE_SERVICE_ROLE_KEY'), 'dependency-report ainda usa service role');
+  assert(report.includes('authorizePlatformAdminRequest'), 'dependency-report exige administrador de plataforma');
+  assert(report.includes('createServiceSupabase'), 'dependency-report ainda usa service role');
 
   const sub = read('app/api/companies/[id]/subscription/create/route.ts');
   assert(sub.includes('body.userId'), 'subscription/create ainda autoriza por body.userId');

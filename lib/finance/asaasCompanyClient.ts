@@ -9,6 +9,7 @@ import {
 } from '@/lib/finance/asaasCompanyLateFees';
 import { assertHomologOutboundAllowed } from '@/lib/homolog/env';
 import { assertLiveExternalCallAllowed } from '@/lib/homolog/executionEnvironment';
+import { assertConfirmedLiveExternalCall } from '@/lib/security/supabaseProjectGuard';
 import {
   ASAAS_OWN_WALLETS_PATH,
   ASAAS_WALLET_EMPTY_RESPONSE_MESSAGE,
@@ -105,6 +106,7 @@ export async function asaasCompanyFetch<T>(
 ): Promise<T> {
   assertHomologOutboundAllowed();
   assertLiveExternalCallAllowed();
+  await assertConfirmedLiveExternalCall();
   const res = await fetch(buildAsaasCompanyRequestUrl(environment, path), {
     ...init,
     headers: { ...asaasCompanyHeaders(apiKey), ...(init?.headers || {}) },

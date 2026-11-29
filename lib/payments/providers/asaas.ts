@@ -13,6 +13,7 @@ import {
 } from '@/lib/saasLateFeeConfig';
 import { assertHomologOutboundAllowed } from '@/lib/homolog/env';
 import { assertLiveExternalCallAllowed } from '@/lib/homolog/executionEnvironment';
+import { assertConfirmedLiveExternalCall } from '@/lib/security/supabaseProjectGuard';
 
 type AsaasPayment = {
   id?: string;
@@ -52,6 +53,7 @@ function asaasHeaders(): HeadersInit {
 async function asaasFetch<T>(path: string, init?: RequestInit): Promise<T> {
   assertHomologOutboundAllowed();
   assertLiveExternalCallAllowed();
+  await assertConfirmedLiveExternalCall();
   const res = await fetch(`${asaasBaseUrl()}${path}`, {
     ...init,
     headers: { ...asaasHeaders(), ...(init?.headers || {}) },

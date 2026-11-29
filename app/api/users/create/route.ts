@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import { createServiceSupabase } from '@/lib/apiSuperAdmin';
 import {
   assertBrokerModuleRole,
   BROKER_USER_ROLE,
@@ -8,7 +8,6 @@ import {
 import { canCreateBroker } from '@/lib/saasPlanEnforcement';
 import { isServerPlatformAdminRole } from '@/lib/security/platformAdminRole';
 import { authorizeBrokerCreate } from '@/lib/security/usersIdentityGuard';
-import { serviceClientGate } from '@/lib/security/supabaseProjectGuard';
 import { getRequestAuthUser } from '@/lib/supabase/server';
 import { normalizeUserRole } from '@/lib/rolePermissions';
 
@@ -47,21 +46,14 @@ export async function POST(req: Request) {
       throw new Error('O tenantId é obrigatório para cadastrar um corretor.');
     }
 
-    const serviceGate = serviceClientGate(process.env);
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-    if (!serviceGate.ok || !supabaseUrl || !serviceKey) {
+    const created = createServiceSupabase();
+    if (!created.client) {
       return NextResponse.json(
-        { error: serviceGate.ok ? 'Service role não configurada.' : serviceGate.error },
+        { error: created.error || 'Service role não configurada.' },
         { status: 503 },
       );
     }
-
-    const admin = createClient(
-      supabaseUrl,
-      serviceKey,
-      { auth: { autoRefreshToken: false, persistSession: false } },
-    );
+    const admin = created.client;
     serviceAdmin = admin;
 
     const { data: profile, error: profileError } = await admin

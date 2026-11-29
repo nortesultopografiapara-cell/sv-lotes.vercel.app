@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { assertSuperAdmin } from '@/lib/apiSuperAdmin';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { assertSuperAdmin, createServiceSupabase } from '@/lib/apiSuperAdmin';
 import { authorizeCompanyAdminRequest, type CompanyAdminAuthDeps } from '@/lib/companyAdminApiAuth';
 import {
   COMPANY_DELETION_PROTECTED_MESSAGE,
@@ -8,7 +8,6 @@ import {
 } from '@/lib/companyDeletionGuard';
 import { createAdminSupabase, getRequestAuthUser } from '@/lib/supabase/server';
 import { clearPrimaryAdminForCompanyTeardown } from '@/lib/companyPrimaryAdmin';
-import { serviceClientGate } from '@/lib/security/supabaseProjectGuard';
 
 const defaultDeps: CompanyAdminAuthDeps = {
   getRequestAuthUser,
@@ -39,16 +38,18 @@ export async function executeCompanyDeleteTest(req: Request, supabaseClient?: Su
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
-    if (!supabaseClient) {
-      const serviceGate = serviceClientGate(process.env);
-      if (!serviceGate.ok) return NextResponse.json({ error: serviceGate.error }, { status: 503 });
+    let supabase = supabaseClient ?? null;
+    if (!supabase) {
+      const created = createServiceSupabase();
+      if (!created.client) {
+        return NextResponse.json({ error: created.error || 'Service role não configurada.' }, { status: 503 });
+      }
+      supabase = created.client;
     }
 
     if (!supabaseClient && (!supabaseUrl || !supabaseServiceKey)) {
       return NextResponse.json({ error: 'Service role não configurada.' }, { status: 500 });
     }
-
-    const supabase = supabaseClient ?? createClient(supabaseUrl as string, supabaseServiceKey as string);
 
     const { data: company, error: fetchErr } = await supabase
       .from('companies')

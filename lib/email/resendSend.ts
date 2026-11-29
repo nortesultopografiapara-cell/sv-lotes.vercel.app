@@ -7,6 +7,7 @@
 import { Resend } from 'resend';
 import { HOMOLOG_OUTBOUND_BLOCKED_MESSAGE, isDevelopHomologRuntime } from '@/lib/homolog/env';
 import { isExecutionEnvironmentBlockingRealOutbound } from '@/lib/homolog/executionEnvironment';
+import { assertConfirmedLiveExternalCall } from '@/lib/security/supabaseProjectGuard';
 
 export type ResendAttachment = {
   filename: string;
@@ -209,6 +210,7 @@ export async function sendResendEmail(input: ResendSendInput): Promise<ResendSen
       error: HOMOLOG_OUTBOUND_BLOCKED_MESSAGE,
     };
   }
+  await assertConfirmedLiveExternalCall();
   const apiKey = String(process.env.RESEND_API_KEY || '').trim();
   if (!apiKey) {
     return {

@@ -1,18 +1,16 @@
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { isServerPlatformAdminRole } from '@/lib/security/platformAdminRole';
 import { privilegedProfileStatusDecision } from '@/lib/security/privilegedCallerStatus';
-import { serviceClientGate } from '@/lib/security/supabaseProjectGuard';
+import { createRevalidatingServiceClient } from '@/lib/security/revalidatingServiceClient';
+import { assessSupabaseProject } from '@/lib/security/supabaseProjectGuard';
 
 export function createServiceSupabase(): { client: SupabaseClient | null; error?: string } {
-  const gate = serviceClientGate(process.env);
-  if (!gate.ok) return { client: null, error: gate.error };
-  return {
-    client: createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL as string,
-      process.env.SUPABASE_SERVICE_ROLE_KEY as string,
-      { auth: { autoRefreshToken: false, persistSession: false } },
-    ),
-  };
+  const url = String(process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
+  const serviceKey = String(process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  if (!url || !serviceKey) return { client: null, error: 'Service role não configurada.' };
+  const assessment = assessSupabaseProject(process.env, { requireAnon: false });
+  if (!assessment.ok) return { client: null, error: assessment.message };
+  return { client: createRevalidatingServiceClient(url, serviceKey) };
 }
 
 /**

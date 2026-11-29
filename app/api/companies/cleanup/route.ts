@@ -1,10 +1,9 @@
 import { NextResponse } from 'next/server';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { assertSuperAdmin } from '@/lib/apiSuperAdmin';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { assertSuperAdmin, createServiceSupabase } from '@/lib/apiSuperAdmin';
 import { authorizeCompanyAdminRequest, type CompanyAdminAuthDeps } from '@/lib/companyAdminApiAuth';
 import { isCompanyDeletionProtected } from '@/lib/companyDeletionGuard';
 import { createAdminSupabase, getRequestAuthUser } from '@/lib/supabase/server';
-import { serviceClientGate } from '@/lib/security/supabaseProjectGuard';
 
 const defaultDeps: CompanyAdminAuthDeps = {
   getRequestAuthUser,
@@ -27,21 +26,15 @@ export async function POST(request: Request) {
   return executeCompanyCleanup(request);
 }
 
-export async function executeCompanyCleanup(req: Request, supabaseAdmin?: SupabaseClient) {
-  if (!supabaseAdmin) {
-    const serviceGate = serviceClientGate(process.env);
-    if (!serviceGate.ok) return NextResponse.json({ error: serviceGate.error }, { status: 503 });
+export async function executeCompanyCleanup(req: Request, injectedAdmin?: SupabaseClient) {
+  let admin = injectedAdmin ?? null;
+  if (!admin) {
+    const created = createServiceSupabase();
+    if (!created.client) {
+      return NextResponse.json({ error: created.error || 'Supabase Role Key missing' }, { status: 503 });
+    }
+    admin = created.client;
   }
-
-  if (!supabaseAdmin && !process.env.SUPABASE_SERVICE_ROLE_KEY) {
-    return NextResponse.json({ error: 'Supabase Role Key missing' }, { status: 500 });
-  }
-
-  const admin = supabaseAdmin ?? createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY as string,
-    { auth: { autoRefreshToken: false, persistSession: false } },
-  );
 
   try {
     const authUsersList: { id: string; email?: string }[] = [];

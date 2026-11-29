@@ -6,7 +6,7 @@
  * Header: x-sv-preview-probe
  */
 import { NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import { createServiceSupabase } from '@/lib/apiSuperAdmin';
 import {
   fetchInterCobrancaByCodigo,
   getInterCobrancaWebhook,
@@ -16,7 +16,6 @@ import { loadInterSecretsForServer } from '@/lib/banking/inter/interConfigReposi
 import { refreshInterChargeArtifacts, bankChargeToSummaryLike } from '@/lib/banking/inter/interSaleChargeService';
 import { buildInterCarnePdfBytes } from '@/lib/banking/inter/interCarnePdf';
 import type { InterOAuthCredentials } from '@/lib/banking/inter/interOAuthClient';
-import { serviceClientGate } from '@/lib/security/supabaseProjectGuard';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -26,12 +25,9 @@ const COMPANY = 'f26f2331-1885-4ac6-8d0e-4131cc8a8014';
 const CODIGO = '937fb876-9e2f-4cf2-a2aa-d6be84923b7f';
 
 function getAdmin() {
-  const gate = serviceClientGate(process.env);
-  if (!gate.ok) throw Object.assign(new Error(gate.error), { statusCode: 503 });
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !key) throw new Error('Supabase admin não configurado.');
-  return createClient(url, key, { auth: { persistSession: false } });
+  const { client, error } = createServiceSupabase();
+  if (!client) throw Object.assign(new Error(error || 'Supabase admin não configurado.'), { statusCode: 503 });
+  return client;
 }
 
 function authorized(request: Request): boolean {

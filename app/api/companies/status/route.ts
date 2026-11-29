@@ -1,29 +1,16 @@
 import { NextResponse } from 'next/server';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { buildCompanyStatusUpdatePatch } from '@/lib/saasBillableStatus';
 import { updateCompanyFinancialStatus } from '@/lib/saasCompanyFinancialStatus';
+import { createServiceSupabase } from '@/lib/apiSuperAdmin';
 import { authorizePlatformAdminRequest } from '@/lib/security/adminAuthorization';
-import { serviceClientGate } from '@/lib/security/supabaseProjectGuard';
-
-let supabaseAdmin: SupabaseClient | null = null;
 
 function getSupabaseAdmin(): SupabaseClient {
-  const gate = serviceClientGate(process.env);
-  if (!gate.ok) throw Object.assign(new Error(gate.error), { statusCode: 503 });
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !key) {
-    throw new Error('Supabase não configurado (NEXT_PUBLIC_SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY).');
+  const { client, error } = createServiceSupabase();
+  if (!client) {
+    throw Object.assign(new Error(error || 'Service role não configurada.'), { statusCode: 503 });
   }
-  if (!supabaseAdmin) {
-    supabaseAdmin = createClient(url, key, {
-      auth: {
-        autoRefreshToken: false,
-        persistSession: false,
-      },
-    });
-  }
-  return supabaseAdmin;
+  return client;
 }
 
 export async function PATCH(request: Request) {

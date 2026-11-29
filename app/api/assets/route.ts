@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import { createServiceSupabase } from '@/lib/apiSuperAdmin';
 import { isServerPlatformAdminRole } from '@/lib/security/platformAdminRole';
 import { privilegedProfileStatusDecision } from '@/lib/security/privilegedCallerStatus';
-import { serviceClientGate } from '@/lib/security/supabaseProjectGuard';
 import { getRequestAuthUser } from '@/lib/supabase/server';
 
 // Serves private Supabase Storage files
@@ -20,16 +19,9 @@ export async function GET(req: NextRequest) {
     return new NextResponse(status === 401 ? 'Sessão expirada.' : 'Serviço de autenticação indisponível.', { status });
   }
 
-  const serviceGate = serviceClientGate(process.env);
-  if (!serviceGate.ok) return new NextResponse(serviceGate.error, { status: 503 });
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!supabaseUrl || !supabaseServiceKey) {
-    return new NextResponse('Serviço indisponível.', { status: 503 });
-  }
-  const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
+  const created = createServiceSupabase();
+  if (!created.client) return new NextResponse(created.error || 'Serviço indisponível.', { status: 503 });
+  const supabaseAdmin = created.client;
 
   const { data: caller, error: callerError } = await supabaseAdmin
     .from('users')

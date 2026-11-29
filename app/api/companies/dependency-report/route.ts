@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
 import { authorizePlatformAdminRequest } from '@/lib/security/adminAuthorization';
-import { serviceClientGate } from '@/lib/security/supabaseProjectGuard';
+import { createServiceSupabase } from '@/lib/apiSuperAdmin';
 
 export async function GET(req: Request) {
   try {
@@ -13,17 +12,8 @@ export async function GET(req: Request) {
     const auth = await authorizePlatformAdminRequest(req, searchParams.get('userId'));
     if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
-    const serviceGate = serviceClientGate(process.env);
-    if (!serviceGate.ok) return NextResponse.json({ error: serviceGate.error }, { status: 503 });
-
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-
-    if (!supabaseUrl || !supabaseServiceKey) {
-      return NextResponse.json({ error: 'Service role não configurada.' }, { status: 500 });
-    }
-
-    const supabase = createClient(supabaseUrl, supabaseServiceKey);
+    const { client: supabase, error: serviceError } = createServiceSupabase();
+    if (!supabase) return NextResponse.json({ error: serviceError || 'Service role não configurada.' }, { status: 503 });
 
     const tables = ['users', 'projects', 'blocks', 'customers', 'brokers', 'sales', 'contracts', 'finance_receipts'];
     const report: Record<string, number> = {};

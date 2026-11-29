@@ -89,7 +89,7 @@ assert(!anonymous.allow && anonymous.status === 401, 'papel alegado sem sessão 
 const createRoute = readFileSync(resolve(root, 'app/api/users/create/route.ts'), 'utf8');
 const createBody = createRoute.slice(createRoute.indexOf('export async function POST'));
 assert(
-  createBody.indexOf('getRequestAuthUser') < createBody.indexOf('createClient('),
+  createBody.indexOf('getRequestAuthUser') < createBody.indexOf('createServiceSupabase('),
   'cadastro de corretor valida a sessão antes da service role',
 );
 assert(

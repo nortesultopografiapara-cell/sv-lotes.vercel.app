@@ -150,7 +150,7 @@ async function assertOpaqueKeysAreNotSentAsBearer(): Promise<void> {
     if ((apikey.startsWith('sb_publishable_') || apikey.startsWith('sb_secret_')) && headers.get('authorization')) {
       return new Response(null, { status: 401 });
     }
-    return new Response('{}', { status: 200 });
+    return new Response('{"swagger":"2.0","info":{"title":"standard public schema"}}', { status: 200 });
   }) as typeof fetch;
   try {
     const anon = await probeSupabaseKeyAcceptance(host(DEVELOP_PROJECT_REF), 'sb_publishable_develop_public');
@@ -391,9 +391,13 @@ async function main(): Promise<void> {
     const { asaasCompanyFetch } = await import('../lib/finance/asaasCompanyClient');
     let called = false;
     const originalFetch = globalThis.fetch;
-    globalThis.fetch = (async () => {
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
       called = true;
-      return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
+      const url = String(input);
+      const body = url.includes('/rest/v1/')
+        ? '{"swagger":"2.0","info":{"title":"standard public schema"}}'
+        : '{}';
+      return new Response(body, { status: 200, headers: { 'content-type': 'application/json' } });
     }) as typeof fetch;
 
     process.env.VERCEL_ENV = 'preview';

@@ -24,6 +24,7 @@ import {
 } from '@/lib/banking/c6/c6At01Evidence';
 import type { C6CertificateInspectPublic } from '@/lib/banking/c6/c6LocalValidation';
 import { isC6RemoteOperationBlocked } from '@/lib/banking/c6/c6EmitGuard';
+import { assertConfirmedLiveExternalCall } from '@/lib/security/supabaseProjectGuard';
 
 export { sanitizeC6Scopes, formatC6At01EvidenceReport } from '@/lib/banking/c6/c6At01Evidence';
 export type { C6At01EvidencePublic, C6AuthFieldSource } from '@/lib/banking/c6/c6At01Evidence';
@@ -309,6 +310,7 @@ export async function requestC6AccessToken(
       environment,
     };
   }
+  await assertConfirmedLiveExternalCall();
   const clientId = String(creds.clientId || '').trim();
   const clientSecret = String(creds.clientSecret || '').trim();
   const certificatePem = String(creds.certificatePem || '').trim();

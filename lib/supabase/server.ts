@@ -1,8 +1,9 @@
 import { createServerClient } from '@supabase/ssr';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { cookies } from 'next/headers';
 import { getServerConfigErrorMessage, getServerSupabaseConfigStatus } from '@/lib/supabase-config.server';
-import { publicClientGate, serviceClientGate } from '@/lib/security/supabaseProjectGuard';
+import { assessSupabaseProject, ensureSupabaseProjectConfirmation, publicClientGate } from '@/lib/security/supabaseProjectGuard';
+import { createRevalidatingServiceClient } from '@/lib/security/revalidatingServiceClient';
 
 export async function createRouteHandlerSupabase(): Promise<{
   client: SupabaseClient | null;
@@ -18,6 +19,11 @@ export async function createRouteHandlerSupabase(): Promise<{
         getServerConfigErrorMessage() ||
         'Configure NEXT_PUBLIC_SUPABASE_URL e NEXT_PUBLIC_SUPABASE_ANON_KEY.',
     };
+  }
+
+  const ready = await ensureSupabaseProjectConfirmation();
+  if (!ready.ok) {
+    return { client: null, configError: ready.error };
   }
 
   const projectGate = publicClientGate(process.env);
@@ -57,14 +63,9 @@ export function createAdminSupabase(): {
   if (configError || !url || !serviceKey) {
     return { client: null, configError: configError || 'Supabase admin não configurado.' };
   }
-  const gate = serviceClientGate(process.env);
-  if (!gate.ok) return { client: null, configError: gate.error };
-
-  const client = createClient(url, serviceKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-
-  return { client, configError: null };
+  const assessment = assessSupabaseProject(process.env, { requireAnon: false });
+  if (!assessment.ok) return { client: null, configError: assessment.message };
+  return { client: createRevalidatingServiceClient(url, serviceKey), configError: null };
 }
 
 /** Sessão via cookies da requisição ou Authorization: Bearer */
