@@ -17,6 +17,7 @@ import { isC6RemoteOperationBlocked } from '../lib/banking/c6/c6EmitGuard';
 import {
   assessSupabaseProject,
   resetSupabaseProjectGuardForTests,
+  probeSupabaseKeyAcceptance,
   serviceClientGate,
   validateSupabaseProject,
   supabaseReadProbePath,
@@ -135,10 +136,70 @@ async function assertNextConfigLoadsCentralGuard(): Promise<void> {
   }
 }
 
+async function assertOpaqueKeysAreNotSentAsBearer(): Promise<void> {
+  const calls: Array<{ url: string; authorization: string | null; apikey: string }> = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    const apikey = headers.get('apikey') || '';
+    calls.push({
+      url: String(input),
+      authorization: headers.get('authorization'),
+      apikey,
+    });
+    if ((apikey.startsWith('sb_publishable_') || apikey.startsWith('sb_secret_')) && headers.get('authorization')) {
+      return new Response(null, { status: 401 });
+    }
+    return new Response('{}', { status: 200 });
+  }) as typeof fetch;
+  try {
+    const anon = await probeSupabaseKeyAcceptance(host(DEVELOP_PROJECT_REF), 'sb_publishable_develop_public');
+    const service = await probeSupabaseKeyAcceptance(host(DEVELOP_PROJECT_REF), 'sb_secret_develop_server');
+    const legacy = await probeSupabaseKeyAcceptance(host(DEVELOP_PROJECT_REF), jwt('anon', DEVELOP_PROJECT_REF));
+    assert(
+      'publishable segue só no apikey',
+      anon === 'accepted' && calls[0]?.authorization == null && calls[0]?.apikey.startsWith('sb_publishable_'),
+    );
+    assert(
+      'secret segue só no apikey',
+      service === 'accepted' && calls[1]?.authorization == null && calls[1]?.url.endsWith('/rest/v1/'),
+    );
+    assert(
+      'jwt legado mantém bearer',
+      legacy === 'accepted' && calls[2]?.authorization?.startsWith('Bearer ') === true,
+    );
+    assert(
+      'sonda permanece no projeto já validado',
+      calls.every((call) => call.url.startsWith(host(DEVELOP_PROJECT_REF))),
+    );
+
+    resetSupabaseProjectGuardForTests();
+    let warmed = false;
+    try {
+      await warmSupabaseProjectGuard(
+        configured('preview', DEVELOP_PROJECT_REF, {
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_develop_public',
+          SUPABASE_SERVICE_ROLE_KEY: 'sb_secret_develop_server',
+        }),
+      );
+      warmed = true;
+    } catch {
+      warmed = false;
+    }
+    assert('chave nova confirmada não derruba o runtime', warmed);
+  } finally {
+    globalThis.fetch = original;
+    resetSupabaseProjectGuardForTests();
+  }
+}
+
 async function main(): Promise<void> {
   await assertNextConfigLoadsCentralGuard();
   assert('leitura anon', supabaseReadProbePath(jwt('anon', DEVELOP_PROJECT_REF)) === '/auth/v1/health');
   assert('leitura service role', supabaseReadProbePath(jwt('service_role', DEVELOP_PROJECT_REF)) === '/rest/v1/');
+  assert('leitura publishable', supabaseReadProbePath('sb_publishable_develop_public') === '/auth/v1/health');
+  assert('leitura secret', supabaseReadProbePath('sb_secret_develop_server') === '/rest/v1/');
+  await assertOpaqueKeysAreNotSentAsBearer();
   assert('ref develop', DEVELOP_PROJECT_REF === 'hoynysmynxncdlptuzub');
   assert('ref production', PRODUCTION_PROJECT_REF === 'aezktedncttwpqeunjej');
   assert('ref aposentado', RETIRED_DEVELOP_PROJECT_REF === 'zumwvcxgrpxggyxomzic');

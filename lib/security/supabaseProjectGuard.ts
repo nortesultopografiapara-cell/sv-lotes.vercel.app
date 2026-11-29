@@ -1,7 +1,8 @@
 /**
  * Validador do projeto Supabase por ambiente.
  * A decodificação de JWT legado lê somente ref e role. Não prova assinatura.
- * A aceitação da chave é uma leitura autenticada em /rest/v1/, sem tabela e sem corpo registrado.
+ * A aceitação da chave é uma leitura em /auth/v1/health ou /rest/v1/, sem tabela e sem corpo registrado.
+ * Chaves sb_publishable_ e sb_secret_ seguem só no header apikey. Não são JWT e o Bearer faz o gateway recusar uma chave válida.
  * O resultado fica em memória do processo. Não há endpoint de diagnóstico.
  */
 
@@ -165,30 +166,35 @@ export function assessSupabaseProject(
   };
 }
 
+function isOpaqueSupabaseKey(key: string): boolean {
+  return key.startsWith('sb_publishable_') || key.startsWith('sb_secret_');
+}
+
 export function supabaseReadProbePath(key: string): '/rest/v1/' | '/auth/v1/health' {
-  if (String(key || '').startsWith('sb_secret_')) return '/rest/v1/';
-  const inspection = inspectSupabaseKey(key, 'service_role');
+  const value = String(key || '').trim();
+  if (value.startsWith('sb_secret_')) return '/rest/v1/';
+  const inspection = inspectSupabaseKey(value, 'service_role');
   return inspection.role === 'service_role' ? '/rest/v1/' : '/auth/v1/health';
 }
 
 export async function probeSupabaseKeyAcceptance(url: string, key: string): Promise<ProbeStatus> {
+  const value = String(key || '').trim();
   const ref = resolveSupabaseProjectRef(url);
   if (!ref || ref === RETIRED_DEVELOP_PROJECT_REF) return 'rejected';
   let endpoint: URL;
   try {
-    endpoint = new URL(supabaseReadProbePath(key), url);
+    endpoint = new URL(supabaseReadProbePath(value), url);
   } catch {
     return 'rejected';
   }
   if (endpoint.hostname !== `${ref}.supabase.co`) return 'rejected';
+  const headers: Record<string, string> = { apikey: value };
+  if (!isOpaqueSupabaseKey(value)) headers.Authorization = `Bearer ${value}`;
   try {
     const response = await fetch(endpoint, {
       method: 'GET',
       redirect: 'manual',
-      headers: {
-        apikey: key,
-        Authorization: `Bearer ${key}`,
-      },
+      headers,
     });
     await response.body?.cancel().catch(() => undefined);
     if (response.status >= 200 && response.status < 300) return 'accepted';
@@ -313,7 +319,7 @@ export async function warmSupabaseProjectGuard(env: NodeJS.ProcessEnv = process.
   }
   const result = await validateSupabaseProject(env);
   if (!result.ok) {
-    console.error(`[supabase-project] ${result.message}`);
+    console.error(`[supabase-project] ${result.message} probe=${result.probe}`);
     if (deployed) throw new Error(`[supabase-project] ${result.message}`);
   }
 }
