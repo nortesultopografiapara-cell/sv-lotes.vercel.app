@@ -15,7 +15,24 @@ import {
 import { resolveExecutionEnvironment, type ExecutionEnvironment } from '@/lib/homolog/executionEnvironment';
 
 export type SupabaseKeyRole = 'anon' | 'service_role';
-export type ProbeStatus = 'accepted' | 'rejected' | 'unreachable';
+export type ProbeStatus =
+  | 'accepted'
+  | 'rejected'
+  | 'redirect'
+  | 'not-found'
+  | 'rate-limited'
+  | 'upstream-error'
+  | 'timeout'
+  | 'dns'
+  | 'tls'
+  | 'connection'
+  | 'abort'
+  | 'fetch-error'
+  | 'invalid-response';
+
+export type CredentialKind = 'publishable' | 'secret' | 'legacy-anon' | 'legacy-service' | 'unknown';
+
+export type SupabaseCredentialProbeStatus = 'accepted' | 'rejected' | 'unavailable' | 'not-run';
 
 export type SupabaseKeyInspection = {
   format: 'legacy-jwt' | 'publishable' | 'secret' | 'invalid';
@@ -41,15 +58,66 @@ type Probe = (url: string, key: string) => Promise<ProbeStatus>;
 type CacheEntry = {
   fingerprint: string;
   status: ProbeStatus;
+  expiresAt: number;
+  permanent: boolean;
 };
 
-let probeCache: CacheEntry | null = null;
+const ACCEPTED_CACHE_MS = 5 * 60 * 1000;
+const TRANSIENT_COOLDOWN_MS = 15 * 1000;
+const DEFAULT_PROBE_TIMEOUT_MS = 4_000;
+const MAX_PROBE_ATTEMPTS = 2;
+const DEFAULT_PROBE_BACKOFF_MS = 200;
+const TRANSIENT_PROBE_STATUSES = new Set<ProbeStatus>([
+  'timeout',
+  'dns',
+  'tls',
+  'connection',
+  'abort',
+  'fetch-error',
+  'rate-limited',
+  'upstream-error',
+]);
+
+type GuardRuntime = {
+  probeCache: CacheEntry | null;
+  probeTimeoutMs: number;
+  probeBackoffMs: number;
+  probeInflight: Map<string, Promise<SupabaseProjectAssessment>>;
+};
+
+function guardRuntime(): GuardRuntime {
+  const host = globalThis as typeof globalThis & { __svLotesSupabaseGuard?: GuardRuntime };
+  if (!host.__svLotesSupabaseGuard) {
+    host.__svLotesSupabaseGuard = {
+      probeCache: null,
+      probeTimeoutMs: DEFAULT_PROBE_TIMEOUT_MS,
+      probeBackoffMs: DEFAULT_PROBE_BACKOFF_MS,
+      probeInflight: new Map(),
+    };
+  }
+  return host.__svLotesSupabaseGuard;
+}
 
 const SENSITIVE_MARKER = /SENSITIVE|REDACTED/i;
 const OFFICIAL_REFS = [DEVELOP_PROJECT_REF, PRODUCTION_PROJECT_REF, RETIRED_DEVELOP_PROJECT_REF];
 
 export function resetSupabaseProjectGuardForTests(): void {
-  probeCache = null;
+  const runtime = guardRuntime();
+  runtime.probeCache = null;
+  runtime.probeInflight.clear();
+  runtime.probeTimeoutMs = DEFAULT_PROBE_TIMEOUT_MS;
+  runtime.probeBackoffMs = DEFAULT_PROBE_BACKOFF_MS;
+}
+
+export function setSupabaseProbeTimingForTests(timing: { timeoutMs?: number; backoffMs?: number }): void {
+  const runtime = guardRuntime();
+  if (timing.timeoutMs !== undefined) runtime.probeTimeoutMs = timing.timeoutMs;
+  if (timing.backoffMs !== undefined) runtime.probeBackoffMs = timing.backoffMs;
+}
+
+export function expireSupabaseCredentialCacheForTests(): void {
+  const runtime = guardRuntime();
+  if (runtime.probeCache) runtime.probeCache.expiresAt = 0;
 }
 
 export function inspectSupabaseKey(raw: string, expectedRole: SupabaseKeyRole): SupabaseKeyInspection {
@@ -170,6 +238,78 @@ function isOpaqueSupabaseKey(key: string): boolean {
   return key.startsWith('sb_publishable_') || key.startsWith('sb_secret_');
 }
 
+export function credentialKindForSupabaseKey(key: string): CredentialKind {
+  const value = String(key || '').trim();
+  if (value.startsWith('sb_publishable_')) return 'publishable';
+  if (value.startsWith('sb_secret_')) return 'secret';
+  const asService = inspectSupabaseKey(value, 'service_role');
+  if (asService.role === 'service_role' && !asService.reason) return 'legacy-service';
+  const asAnon = inspectSupabaseKey(value, 'anon');
+  if (asAnon.role === 'anon' && !asAnon.reason) return 'legacy-anon';
+  return 'unknown';
+}
+
+function errorCode(error: unknown): string | null {
+  if (!error || typeof error !== 'object') return null;
+  const code = (error as { code?: unknown }).code;
+  if (typeof code === 'string' && code.trim()) return code.trim().slice(0, 80);
+  const cause = (error as { cause?: unknown }).cause;
+  return cause ? errorCode(cause) : null;
+}
+
+function errorName(error: unknown): string | null {
+  return error instanceof Error && error.name ? error.name.slice(0, 80) : null;
+}
+
+export function classifyProbeFailure(error: unknown, abortedByTimeout: boolean): ProbeStatus {
+  if (abortedByTimeout) return 'timeout';
+  const name = errorName(error);
+  const code = errorCode(error);
+  if (name === 'AbortError' || code === 'ABORT_ERR' || code === 'UND_ERR_ABORTED') return 'abort';
+  if (code === 'UND_ERR_CONNECT_TIMEOUT' || code === 'ETIMEDOUT') return 'timeout';
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN' || code === 'EAI_NODATA') return 'dns';
+  if (
+    code === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' ||
+    code === 'CERT_HAS_EXPIRED' ||
+    code === 'DEPTH_ZERO_SELF_SIGNED_CERT' ||
+    code === 'ERR_TLS_CERT_ALTNAME_INVALID' ||
+    code === 'UNABLE_TO_GET_ISSUER_CERT'
+  ) {
+    return 'tls';
+  }
+  if (
+    code === 'ECONNREFUSED' ||
+    code === 'ECONNRESET' ||
+    code === 'EHOSTUNREACH' ||
+    code === 'ENETUNREACH' ||
+    code === 'EPIPE' ||
+    code === 'UND_ERR_SOCKET'
+  ) {
+    return 'connection';
+  }
+  return 'fetch-error';
+}
+
+export function classifyProbeHttpStatus(status: number): ProbeStatus {
+  if (status >= 200 && status < 300) return 'accepted';
+  if (status === 301 || status === 302 || status === 303 || status === 307 || status === 308) return 'redirect';
+  if (status === 401 || status === 403) return 'rejected';
+  if (status === 404) return 'not-found';
+  if (status === 429) return 'rate-limited';
+  if (status >= 500 && status <= 599) return 'upstream-error';
+  return 'invalid-response';
+}
+
+function isTransientProbeStatus(status: ProbeStatus): boolean {
+  return TRANSIENT_PROBE_STATUSES.has(status);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
 export function supabaseReadProbePath(key: string): '/rest/v1/' | '/auth/v1/health' {
   const value = String(key || '').trim();
   if (value.startsWith('sb_secret_')) return '/rest/v1/';
@@ -177,7 +317,7 @@ export function supabaseReadProbePath(key: string): '/rest/v1/' | '/auth/v1/heal
   return inspection.role === 'service_role' ? '/rest/v1/' : '/auth/v1/health';
 }
 
-export async function probeSupabaseKeyAcceptance(url: string, key: string): Promise<ProbeStatus> {
+async function probeSupabaseKeyOnce(url: string, key: string): Promise<ProbeStatus> {
   const value = String(key || '').trim();
   const ref = resolveSupabaseProjectRef(url);
   if (!ref || ref === RETIRED_DEVELOP_PROJECT_REF) return 'rejected';
@@ -185,24 +325,43 @@ export async function probeSupabaseKeyAcceptance(url: string, key: string): Prom
   try {
     endpoint = new URL(supabaseReadProbePath(value), url);
   } catch {
-    return 'rejected';
+    return 'invalid-response';
   }
   if (endpoint.hostname !== `${ref}.supabase.co`) return 'rejected';
   const headers: Record<string, string> = { apikey: value };
   if (!isOpaqueSupabaseKey(value)) headers.Authorization = `Bearer ${value}`;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), guardRuntime().probeTimeoutMs);
+  let abortedByTimeout = false;
+  const onAbort = () => {
+    abortedByTimeout = true;
+  };
+  controller.signal.addEventListener('abort', onAbort, { once: true });
   try {
     const response = await fetch(endpoint, {
       method: 'GET',
       redirect: 'manual',
       headers,
+      signal: controller.signal,
     });
     await response.body?.cancel().catch(() => undefined);
-    if (response.status >= 200 && response.status < 300) return 'accepted';
-    if (response.status === 401 || response.status === 403) return 'rejected';
-    return 'unreachable';
-  } catch {
-    return 'unreachable';
+    return classifyProbeHttpStatus(response.status);
+  } catch (error) {
+    return classifyProbeFailure(error, abortedByTimeout || controller.signal.aborted);
+  } finally {
+    clearTimeout(timeout);
+    controller.signal.removeEventListener('abort', onAbort);
   }
+}
+
+export async function probeSupabaseKeyAcceptance(url: string, key: string): Promise<ProbeStatus> {
+  let last: ProbeStatus = 'fetch-error';
+  for (let attempt = 1; attempt <= MAX_PROBE_ATTEMPTS; attempt += 1) {
+    last = await probeSupabaseKeyOnce(url, key);
+    if (!isTransientProbeStatus(last) || attempt === MAX_PROBE_ATTEMPTS) return last;
+    await sleep(guardRuntime().probeBackoffMs);
+  }
+  return last;
 }
 
 function fingerprint(env: NodeJS.ProcessEnv): string {
@@ -225,38 +384,106 @@ function fingerprint(env: NodeJS.ProcessEnv): string {
   return parts.join('');
 }
 
-export async function validateSupabaseProject(
-  env: NodeJS.ProcessEnv = process.env,
-  probe: Probe = probeSupabaseKeyAcceptance,
-): Promise<SupabaseProjectAssessment> {
-  const structural = assessSupabaseProject(env);
-  if (!structural.ok || !structural.publicRef) return structural;
-  const id = fingerprint(env);
-  if (probeCache?.fingerprint === id) {
-    const cached = probeCache.status;
-    return {
-      ...structural,
-      ok: cached === 'accepted',
-      probe: cached,
-      message:
-        cached === 'accepted'
-          ? structural.message
-          : 'A chave não foi aceita pelo projeto esperado.',
-    };
+function cacheIsUsable(entry: CacheEntry, id: string, now: number): boolean {
+  if (entry.fingerprint !== id) return false;
+  if (entry.permanent) return true;
+  return entry.expiresAt > now;
+}
+
+function rememberProbe(id: string, status: ProbeStatus): void {
+  const permanent = !isTransientProbeStatus(status);
+  const runtime = guardRuntime();
+  runtime.probeCache = {
+    fingerprint: id,
+    status,
+    permanent,
+    expiresAt: permanent
+      ? Number.POSITIVE_INFINITY
+      : Date.now() + (status === 'accepted' ? ACCEPTED_CACHE_MS : TRANSIENT_COOLDOWN_MS),
+  };
+  if (status === 'accepted') {
+    runtime.probeCache.expiresAt = Date.now() + ACCEPTED_CACHE_MS;
+    runtime.probeCache.permanent = false;
   }
+}
+
+function probeFailureMessage(status: ProbeStatus, credential: 'publica' | 'privilegiada'): string {
+  if (status === 'rejected') return `A chave ${credential} não foi aceita pelo projeto esperado.`;
+  if (status === 'redirect') return `A sonda da chave ${credential} recebeu um redirecionamento inesperado.`;
+  if (status === 'not-found') return `A sonda da chave ${credential} não encontrou o endpoint.`;
+  if (status === 'rate-limited') return `A sonda da chave ${credential} foi limitada pelo projeto.`;
+  if (status === 'upstream-error') return `A sonda da chave ${credential} recebeu erro do projeto.`;
+  if (status === 'timeout') return `A sonda da chave ${credential} expirou.`;
+  if (status === 'dns') return `A sonda da chave ${credential} não resolveu o nome do projeto.`;
+  if (status === 'tls') return `A sonda da chave ${credential} falhou na verificação TLS.`;
+  if (status === 'connection') return `A sonda da chave ${credential} não conectou ao projeto.`;
+  if (status === 'abort') return `A sonda da chave ${credential} foi cancelada.`;
+  return `A sonda da chave ${credential} não pôde ser concluída.`;
+}
+
+function logProbeOutcome(input: {
+  env: NodeJS.ProcessEnv;
+  structural: SupabaseProjectAssessment;
+  credential: 'publica' | 'privilegiada';
+  key: string;
+  status: ProbeStatus;
+  durationMs: number;
+}): void {
+  console.error(
+    JSON.stringify({
+      source: 'supabase-project',
+      probe: input.credential === 'publica' ? 'public' : 'privileged',
+      credentialKind: credentialKindForSupabaseKey(input.key),
+      environment: input.structural.executionEnvironment,
+      expectedRef: input.structural.expectedRef,
+      outcome: input.status,
+      durationMs: input.durationMs,
+      region: process.env.VERCEL_REGION || null,
+    }),
+  );
+}
+
+async function validateSupabaseProjectUncached(
+  env: NodeJS.ProcessEnv,
+  probe: Probe,
+  structural: SupabaseProjectAssessment,
+  id: string,
+): Promise<SupabaseProjectAssessment> {
   const url = `https://${structural.publicRef}.supabase.co`;
-  const anonStatus = await probe(url, String(env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''));
+  const anonKey = String(env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '');
+  const anonStarted = Date.now();
+  const anonStatus = await probe(url, anonKey);
   if (anonStatus !== 'accepted') {
-    probeCache = { fingerprint: id, status: anonStatus };
+    rememberProbe(id, anonStatus);
+    logProbeOutcome({
+      env,
+      structural,
+      credential: 'publica',
+      key: anonKey,
+      status: anonStatus,
+      durationMs: Date.now() - anonStarted,
+    });
     return {
       ...structural,
       ok: false,
       probe: anonStatus,
-      message: 'A chave não foi aceita pelo projeto esperado.',
+      message: probeFailureMessage(anonStatus, 'publica'),
     };
   }
-  const serviceStatus = await probe(url, String(env.SUPABASE_SERVICE_ROLE_KEY || ''));
-  probeCache = { fingerprint: id, status: serviceStatus };
+  const serviceKey = String(env.SUPABASE_SERVICE_ROLE_KEY || '');
+  const serviceStarted = Date.now();
+  const serviceStatus = await probe(url, serviceKey);
+  rememberProbe(id, serviceStatus);
+  if (serviceStatus !== 'accepted') {
+    logProbeOutcome({
+      env,
+      structural,
+      credential: 'privilegiada',
+      key: serviceKey,
+      status: serviceStatus,
+      durationMs: Date.now() - serviceStarted,
+    });
+  }
   return {
     ...structural,
     ok: serviceStatus === 'accepted',
@@ -264,8 +491,44 @@ export async function validateSupabaseProject(
     message:
       serviceStatus === 'accepted'
         ? structural.message
-        : 'A chave não foi aceita pelo projeto esperado.',
+        : probeFailureMessage(serviceStatus, 'privilegiada'),
   };
+}
+
+export async function validateSupabaseProject(
+  env: NodeJS.ProcessEnv = process.env,
+  probe: Probe = probeSupabaseKeyAcceptance,
+): Promise<SupabaseProjectAssessment> {
+  const structural = assessSupabaseProject(env);
+  if (!structural.ok || !structural.publicRef) return structural;
+  const id = fingerprint(env);
+  const cached = guardRuntime().probeCache;
+  if (cached && cacheIsUsable(cached, id, Date.now())) {
+    return {
+      ...structural,
+      ok: cached.status === 'accepted',
+      probe: cached.status,
+      message:
+        cached.status === 'accepted'
+          ? structural.message
+          : probeFailureMessage(cached.status, cached.status === 'rejected' ? 'privilegiada' : 'publica'),
+    };
+  }
+  const runtime = guardRuntime();
+  const existing = runtime.probeInflight.get(id);
+  if (existing) return existing;
+  const pending = validateSupabaseProjectUncached(env, probe, structural, id).finally(() => {
+    runtime.probeInflight.delete(id);
+  });
+  runtime.probeInflight.set(id, pending);
+  return pending;
+}
+
+function confirmedProbe(env: NodeJS.ProcessEnv): ProbeStatus | null {
+  const id = fingerprint(env);
+  const runtime = guardRuntime();
+  if (!runtime.probeCache || !cacheIsUsable(runtime.probeCache, id, Date.now())) return null;
+  return runtime.probeCache.status;
 }
 
 export function serviceClientGate(env: NodeJS.ProcessEnv = process.env): { ok: true } | { ok: false; error: string } {
@@ -274,15 +537,10 @@ export function serviceClientGate(env: NodeJS.ProcessEnv = process.env): { ok: t
   if (!url || !serviceKey) return { ok: false, error: 'Service role não configurada.' };
   const assessment = assessSupabaseProject(env, { requireAnon: false });
   if (!assessment.ok) return { ok: false, error: assessment.message };
-  if (assessment.serviceRole?.format !== 'legacy-jwt' && !assessment.serviceRole?.ref) {
-    if (probeCache?.status !== 'accepted' || probeCache.fingerprint !== fingerprint(env)) {
-      return { ok: false, error: 'Service role nova ainda sem confirmação do projeto.' };
-    }
-  }
-  if (probeCache?.fingerprint === fingerprint(env) && probeCache.status !== 'accepted') {
-    return { ok: false, error: 'A chave não foi aceita pelo projeto esperado.' };
-  }
-  return { ok: true };
+  const status = confirmedProbe(env);
+  if (status === 'accepted') return { ok: true };
+  if (status === 'rejected') return { ok: false, error: 'A chave privilegiada não foi aceita pelo projeto esperado.' };
+  return { ok: false, error: 'Credencial privilegiada ainda sem confirmação do projeto.' };
 }
 
 export function publicClientGate(env: NodeJS.ProcessEnv = process.env): { ok: true } | { ok: false; error: string } {
@@ -291,15 +549,18 @@ export function publicClientGate(env: NodeJS.ProcessEnv = process.env): { ok: tr
   if (!url || !anonKey) return { ok: false, error: 'Configure NEXT_PUBLIC_SUPABASE_URL e NEXT_PUBLIC_SUPABASE_ANON_KEY.' };
   const assessment = assessSupabaseProject(env, { requireServiceRole: false });
   if (!assessment.ok) return { ok: false, error: assessment.message };
-  if (assessment.anon?.format !== 'legacy-jwt' && !assessment.anon?.ref) {
-    if (probeCache?.status !== 'accepted' || probeCache.fingerprint !== fingerprint(env)) {
-      return { ok: false, error: 'Anon key nova ainda sem confirmação do projeto.' };
-    }
-  }
-  if (probeCache?.fingerprint === fingerprint(env) && probeCache.status !== 'accepted') {
-    return { ok: false, error: 'A chave não foi aceita pelo projeto esperado.' };
-  }
-  return { ok: true };
+  const status = confirmedProbe(env);
+  if (status === 'accepted') return { ok: true };
+  if (status === 'rejected') return { ok: false, error: 'A chave pública não foi aceita pelo projeto esperado.' };
+  return { ok: false, error: 'Credencial pública ainda sem confirmação do projeto.' };
+}
+
+export function getSupabaseCredentialProbeStatus(env: NodeJS.ProcessEnv = process.env): SupabaseCredentialProbeStatus {
+  const status = confirmedProbe(env);
+  if (!guardRuntime().probeCache) return 'not-run';
+  if (status === 'accepted') return 'accepted';
+  if (status === 'rejected') return 'rejected';
+  return 'unavailable';
 }
 
 function isDeployedVercelEnvironment(env: NodeJS.ProcessEnv): boolean {
@@ -317,9 +578,20 @@ export async function warmSupabaseProjectGuard(env: NodeJS.ProcessEnv = process.
     }
     return;
   }
-  const result = await validateSupabaseProject(env);
-  if (!result.ok) {
-    console.error(`[supabase-project] ${result.message} probe=${result.probe}`);
-    if (deployed) throw new Error(`[supabase-project] ${result.message}`);
+  const structural = assessSupabaseProject(env);
+  if (!structural.ok) {
+    console.error(
+      JSON.stringify({
+        source: 'supabase-project',
+        probe: 'structural',
+        environment: structural.executionEnvironment,
+        expectedRef: structural.expectedRef,
+        outcome: 'configuration',
+        region: process.env.VERCEL_REGION || null,
+      }),
+    );
+    if (deployed) throw new Error(`[supabase-project] ${structural.message}`);
+    return;
   }
+  await validateSupabaseProject(env);
 }

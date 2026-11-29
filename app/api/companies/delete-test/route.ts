@@ -8,6 +8,7 @@ import {
 } from '@/lib/companyDeletionGuard';
 import { createAdminSupabase, getRequestAuthUser } from '@/lib/supabase/server';
 import { clearPrimaryAdminForCompanyTeardown } from '@/lib/companyPrimaryAdmin';
+import { serviceClientGate } from '@/lib/security/supabaseProjectGuard';
 
 const defaultDeps: CompanyAdminAuthDeps = {
   getRequestAuthUser,
@@ -37,6 +38,11 @@ export async function executeCompanyDeleteTest(req: Request, supabaseClient?: Su
 
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+    if (!supabaseClient) {
+      const serviceGate = serviceClientGate(process.env);
+      if (!serviceGate.ok) return NextResponse.json({ error: serviceGate.error }, { status: 503 });
+    }
 
     if (!supabaseClient && (!supabaseUrl || !supabaseServiceKey)) {
       return NextResponse.json({ error: 'Service role não configurada.' }, { status: 500 });

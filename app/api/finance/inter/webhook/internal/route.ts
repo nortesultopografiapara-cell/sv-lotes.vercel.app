@@ -9,11 +9,14 @@ import {
   extractInterCallbackItems,
   processInterWebhookCallbackItem,
 } from '@/lib/banking/inter/interWebhookProcessor';
+import { serviceClientGate } from '@/lib/security/supabaseProjectGuard';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 function getAdmin() {
+  const gate = serviceClientGate(process.env);
+  if (!gate.ok) throw Object.assign(new Error(gate.error), { statusCode: 503 });
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) throw new Error('Supabase admin não configurado.');
@@ -100,9 +103,10 @@ export async function POST(request: Request) {
       '[finance/inter/webhook/internal]',
       err instanceof Error ? err.message : 'error',
     );
+    const status = Number((err as { statusCode?: number })?.statusCode) === 503 ? 503 : 500;
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Erro interno Inter webhook.' },
-      { status: 500 },
+      { status },
     );
   }
 }

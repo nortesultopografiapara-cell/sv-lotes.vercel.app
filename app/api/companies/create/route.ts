@@ -17,6 +17,7 @@ import { assertSuperAdmin } from '@/lib/apiSuperAdmin';
 import { authorizeCompanyAdminRequest, type CompanyAdminAuthDeps } from '@/lib/companyAdminApiAuth';
 import { createAdminSupabase, getRequestAuthUser } from '@/lib/supabase/server';
 import { assignFirstCompanyPrimaryAdmin } from '@/lib/companyPrimaryAdmin';
+import { serviceClientGate } from '@/lib/security/supabaseProjectGuard';
 
 const defaultDeps: CompanyAdminAuthDeps = {
   getRequestAuthUser,
@@ -46,6 +47,11 @@ export async function POST(request: Request) {
 async function executeCompanyCreate(req: Request) {
   console.log('[PROVISIONAMENTO MULTI-TENANT] Iniciando criação de empresa...');
   
+  const serviceGate = serviceClientGate(process.env);
+  if (!serviceGate.ok) {
+    return NextResponse.json({ error: serviceGate.error }, { status: 503 });
+  }
+
   if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
     console.error('[ERRO FATAL] SUPABASE_SERVICE_ROLE_KEY não configurada no backend.');
     return NextResponse.json({ error: 'Erro de infraestrutura: SUPABASE_SERVICE_ROLE_KEY ausente.' }, { status: 500 });

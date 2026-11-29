@@ -8,6 +8,7 @@ import {
   persistCompanyUpdateInPhases,
 } from '@/lib/companiesUpdateService';
 import { authorizePlatformAdminRequest } from '@/lib/security/adminAuthorization';
+import { serviceClientGate } from '@/lib/security/supabaseProjectGuard';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -31,6 +32,10 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ error: auth.error }, { status: auth.status });
     }
 
+    const serviceGate = serviceClientGate(process.env);
+    if (!serviceGate.ok) {
+      return NextResponse.json({ error: serviceGate.error }, { status: 503 });
+    }
     if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
       return NextResponse.json({ error: 'Service role não configurada.' }, { status: 500 });
     }

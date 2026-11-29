@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getDeployGitSha, getDeployGitShaShort } from '@/lib/deployGitSha';
+import { getSupabaseCredentialProbeStatus } from '@/lib/security/supabaseProjectGuard';
 
 export const runtime = 'nodejs';
 
@@ -12,6 +13,7 @@ export async function GET() {
       gitShaShort: getDeployGitShaShort(),
       vercelEnv: process.env.VERCEL_ENV || null,
       vercelUrl: process.env.VERCEL_URL || null,
+      credentialProbe: getSupabaseCredentialProbeStatus(),
     },
     {
       headers: {

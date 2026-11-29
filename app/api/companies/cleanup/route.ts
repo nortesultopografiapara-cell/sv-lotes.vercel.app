@@ -4,6 +4,7 @@ import { assertSuperAdmin } from '@/lib/apiSuperAdmin';
 import { authorizeCompanyAdminRequest, type CompanyAdminAuthDeps } from '@/lib/companyAdminApiAuth';
 import { isCompanyDeletionProtected } from '@/lib/companyDeletionGuard';
 import { createAdminSupabase, getRequestAuthUser } from '@/lib/supabase/server';
+import { serviceClientGate } from '@/lib/security/supabaseProjectGuard';
 
 const defaultDeps: CompanyAdminAuthDeps = {
   getRequestAuthUser,
@@ -27,6 +28,11 @@ export async function POST(request: Request) {
 }
 
 export async function executeCompanyCleanup(req: Request, supabaseAdmin?: SupabaseClient) {
+  if (!supabaseAdmin) {
+    const serviceGate = serviceClientGate(process.env);
+    if (!serviceGate.ok) return NextResponse.json({ error: serviceGate.error }, { status: 503 });
+  }
+
   if (!supabaseAdmin && !process.env.SUPABASE_SERVICE_ROLE_KEY) {
     return NextResponse.json({ error: 'Supabase Role Key missing' }, { status: 500 });
   }

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { clearPrimaryAdminForCompanyTeardown } from '@/lib/companyPrimaryAdmin';
+import { publicClientGate, serviceClientGate } from '@/lib/security/supabaseProjectGuard';
 import {
   COMPANY_DELETION_PROTECTED_MESSAGE,
   isCompanyDeletionProtected,
@@ -19,6 +20,11 @@ export async function DELETE(request: Request) {
     if (!companyId || !adminEmail || !adminUserId || !adminPassword || !confirmationName) {
       return NextResponse.json({ error: 'Faltam parâmetros obrigatórios.' }, { status: 400 });
     }
+
+    const serviceGate = serviceClientGate(process.env);
+    if (!serviceGate.ok) return NextResponse.json({ error: serviceGate.error }, { status: 503 });
+    const publicGate = publicClientGate(process.env);
+    if (!publicGate.ok) return NextResponse.json({ error: publicGate.error }, { status: 503 });
 
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;

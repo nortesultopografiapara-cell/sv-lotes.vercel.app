@@ -3,10 +3,13 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { buildCompanyStatusUpdatePatch } from '@/lib/saasBillableStatus';
 import { updateCompanyFinancialStatus } from '@/lib/saasCompanyFinancialStatus';
 import { authorizePlatformAdminRequest } from '@/lib/security/adminAuthorization';
+import { serviceClientGate } from '@/lib/security/supabaseProjectGuard';
 
 let supabaseAdmin: SupabaseClient | null = null;
 
 function getSupabaseAdmin(): SupabaseClient {
+  const gate = serviceClientGate(process.env);
+  if (!gate.ok) throw Object.assign(new Error(gate.error), { statusCode: 503 });
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) {
@@ -97,6 +100,7 @@ export async function PATCH(request: Request) {
 
   } catch (error: any) {
     console.error('API /companies/status Error:', error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    const status = Number(error?.statusCode) === 503 ? 503 : 500;
+    return NextResponse.json({ error: error.message }, { status });
   }
 }
