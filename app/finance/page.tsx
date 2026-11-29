@@ -49,6 +49,7 @@ import { supabase } from '@/lib/supabase';
 import { CurrencyInput } from '@/components/ui/CurrencyInput';
 import { formatCurrencyBRL } from '@/lib/currencyBrl';
 import { logLotAuditEvent } from '@/lib/lotAudit';
+import { financeModuleLoadDecision } from '@/lib/finance/financeModuleLoadDecision';
 import { applyTenantFilter, resolveRlsContext, withTenantFields } from '@/lib/rls';
 import {
   FINANCE_RECEIPTS_LIST_SELECT,
@@ -388,9 +389,16 @@ export default function FinancePage() {
         const resolvedTenantId =
           rlsCtx.tenantId || user.tenant_id || (user as { company_id?: string }).company_id || null;
 
-        if (!rlsCtx.isSuperAdmin && !resolvedTenantId) {
+        const scope = financeModuleLoadDecision({
+          isSuperAdmin: rlsCtx.isSuperAdmin,
+          tenantId: resolvedTenantId,
+        });
+        if (scope.action === 'stop') {
            setLoading(false);
            setReceiptRefreshing(false);
+           setReceiptDatasetComplete(true);
+           receiptCompleteRef.current = true;
+           setReceiptLoadError(scope.message);
            return;
         }
 
@@ -845,6 +853,19 @@ export default function FinancePage() {
 
       try {
         const rlsCtx = await resolveRlsContext(user);
+        const tenantId =
+          rlsCtx.tenantId || user.tenant_id || (user as { company_id?: string }).company_id || null;
+        const scope = financeModuleLoadDecision({
+          isSuperAdmin: rlsCtx.isSuperAdmin,
+          tenantId,
+        });
+        if (scope.action === 'stop') {
+          if (!cancelled) {
+            setEnterpriseBlocks([]);
+            setEnterpriseLotsReady(true);
+          }
+          return;
+        }
         const lotFetch = await fetchAllEnterpriseLotRows(supabase, rlsCtx, {
           projectId: enterpriseProjectId,
         });
@@ -854,6 +875,7 @@ export default function FinancePage() {
         }
       } catch (error) {
         console.error('FINANCE_ENTERPRISE_BLOCKS_ERROR', error);
+        if (!cancelled) setEnterpriseLotsReady(true);
       }
     }
 
