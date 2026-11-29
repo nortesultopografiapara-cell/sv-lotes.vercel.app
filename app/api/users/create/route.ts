@@ -56,16 +56,18 @@ export async function POST(req: Request) {
     const admin = created.client;
     serviceAdmin = admin;
 
+    // public.users não tem company_id. Selecionar essa coluna faz o PostgREST
+    // falhar e a rota respondia 503 antes de comparar o tenant.
     const { data: profile, error: profileError } = await admin
       .from('users')
-      .select('role, status, tenant_id, company_id')
+      .select('role, status, tenant_id')
       .eq('id', caller.id)
       .maybeSingle();
     if (profileError) {
       return NextResponse.json({ error: 'Não foi possível confirmar a autorização.' }, { status: 503 });
     }
     const callerRole = normalizeUserRole(profile?.role);
-    const callerTenantId = profile?.tenant_id || profile?.company_id || null;
+    const callerTenantId = profile?.tenant_id || null;
     const gate = authorizeBrokerCreate({
       sessionUserId: caller.id,
       callerRole,
