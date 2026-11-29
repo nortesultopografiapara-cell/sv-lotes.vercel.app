@@ -1,51 +1,101 @@
 /**
- * Plano da massa sintética. O modo padrão só imprime.
- * A escrita não está autorizada e é recusada fora do Develop e das duas empresas.
+ * Massa sintética das duas empresas de homologação.
+ * O padrão é dry-run. A escrita só abre no Develop, com autorização explícita.
  *
  * npx tsx scripts/develop/plan-homolog-synthetic-data.ts
  */
-import { DEVELOP_PROJECT_REF, resolveSupabaseProjectRef } from '../../lib/homolog/env';
+import {
+  applySyntheticMass,
+  buildSyntheticMass,
+  evaluateSyntheticWriteGate,
+  SYNTHETIC_COMPANY_A,
+  SYNTHETIC_COMPANY_B,
+  syntheticExpectedTotals,
+  SYNTHETIC_COMPANIES,
+  type SyntheticDb,
+} from '../../lib/homolog/syntheticMass';
 
-const COMPANY_A = 'a1a1a1a1-a1a1-41a1-81a1-a1a1a1a1a1a1';
-const COMPANY_B = 'b2b2b2b2-b2b2-42b2-82b2-b2b2b2b2b2b2';
-const ALLOWED = new Set([COMPANY_A, COMPANY_B]);
+const write = process.argv.includes('--write');
+const companyIds = (process.env.HOMOLOG_SYNTHETIC_COMPANIES || `${SYNTHETIC_COMPANY_A},${SYNTHETIC_COMPANY_B}`)
+  .split(',')
+  .map((id) => id.trim())
+  .filter(Boolean);
+const gate = evaluateSyntheticWriteGate({
+  write,
+  authorization: process.env.HOMOLOG_SYNTHETIC_WRITE,
+  supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL,
+  companyIds,
+});
 
-const plan = {
-  mode: 'dry-run',
-  projectRef: DEVELOP_PROJECT_REF,
-  companies: [COMPANY_A, COMPANY_B],
-  writeAuthorized: false,
-  sets: [
-    {
-      companyId: COMPANY_A,
-      brokerUserId: 'c3000005-0000-4000-8000-000000000005',
-      expected: { received: 20000, open: 80000, overdue: 40000, cash: 20000, lots: 3 },
-    },
-    {
-      companyId: COMPANY_B,
-      brokerUserId: null,
-      expected: { received: 15000, open: 70000, overdue: 35000, cash: 15000, lots: 3 },
-    },
-  ],
-};
+if (gate.mode === 'dry-run') {
+  const plan = buildSyntheticMass();
+  console.log(JSON.stringify({
+    mode: 'dry-run',
+    companies: SYNTHETIC_COMPANIES.map((spec) => ({
+      companyId: spec.companyId,
+      expected: syntheticExpectedTotals(spec),
+    })),
+    rows: plan.rows.length,
+    links: plan.links.length,
+  }, null, 2));
+  process.exit(0);
+}
 
-function refuse(message: string): never {
-  console.error(message);
+if (gate.mode === 'refused') {
+  console.error(gate.reason);
   process.exit(1);
 }
 
-const write = process.argv.includes('--write');
-if (write) {
-  if (process.env.HOMOLOG_SYNTHETIC_WRITE !== 'authorized') {
-    refuse('escrita recusada: falta autorização explícita');
-  }
-  const ref = resolveSupabaseProjectRef(process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL || '');
-  if (ref !== DEVELOP_PROJECT_REF) refuse('escrita recusada: o projeto não é o Develop');
-  const requested = (process.env.HOMOLOG_SYNTHETIC_COMPANIES || `${COMPANY_A},${COMPANY_B}`).split(',');
-  if (requested.some((id) => !ALLOWED.has(id.trim()))) {
-    refuse('escrita recusada: empresa fora das duas empresas de homologação');
-  }
-  refuse('escrita não executada: a massa sintética ainda não foi autorizada');
+if (gate.mode !== 'write') {
+  console.error('escrita recusada');
+  process.exit(1);
 }
 
-console.log(JSON.stringify(plan, null, 2));
+async function writeMass() {
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL || '';
+  if (!serviceKey || !supabaseUrl) {
+    console.error('escrita recusada: credencial do Develop ausente');
+    process.exit(1);
+  }
+
+  const { createClient } = await import('@supabase/supabase-js');
+  const client = createClient(supabaseUrl, serviceKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const allowed = new Set(gate.companyIds);
+  const plan = buildSyntheticMass();
+  const scoped = {
+    rows: plan.rows.filter((row) => allowed.has(row.companyId)),
+    links: plan.links.filter((link) => allowed.has(link.companyId)),
+  };
+
+  const db: SyntheticDb = {
+    async findById(table, id) {
+      const selected = await client.from(table).select('id, tenant_id, company_id, sale_id').eq('id', id).maybeSingle();
+      const query = selected.error?.message?.includes('sale_id')
+        ? await client.from(table).select('id, tenant_id, company_id').eq('id', id).maybeSingle()
+        : selected;
+      if (query.error) throw new Error(query.error.message);
+      return query.data;
+    },
+    async insert(table, row) {
+      const { error } = await client.from(table).insert(row);
+      return error ? { message: error.message } : null;
+    },
+    async linkSoldLot(id, companyId, patch) {
+      const { error } = await client
+        .from('blocks')
+        .update(patch)
+        .eq('id', id)
+        .eq('tenant_id', companyId);
+      return error ? { message: error.message } : null;
+    },
+  };
+
+  const result = await applySyntheticMass(db, scoped);
+  console.log(JSON.stringify({ mode: 'write', projectRef: gate.projectRef, ...result }));
+  if (result.error) process.exit(1);
+}
+
+void writeMass();

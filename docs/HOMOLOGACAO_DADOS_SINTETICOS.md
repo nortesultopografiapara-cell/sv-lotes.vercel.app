@@ -2,7 +2,8 @@
 
 Este plano não cria registros. A criação depende de autorização específica.
 As empresas e as nove contas já existentes permanecem. Nada aqui aponta para Production.
-O executor `scripts/develop/plan-homolog-synthetic-data.ts` imprime este plano e recusa a escrita.
+O executor `scripts/develop/plan-homolog-synthetic-data.ts` imprime este plano por padrão.
+A escrita foi implementada e só abre com autorização explícita no Develop.
 
 ## Efeito externo
 
@@ -99,7 +100,9 @@ Não apagar as empresas nem as nove contas. Não usar nome parcial nem domínio 
 
 ## Executor
 
-`npx tsx scripts/develop/plan-homolog-synthetic-data.ts` imprime o plano e termina.
-A escrita só existiria com `--write`, o ref `hoynysmynxncdlptuzub` e a variável
-`HOMOLOG_SYNTHETIC_WRITE=authorized`. Esse modo não está autorizado e o script
-recusa qualquer outro projeto e qualquer outra empresa.
+`npx tsx scripts/develop/plan-homolog-synthetic-data.ts` imprime a contagem e termina.
+A escrita existe no mesmo script, com `--write`, o ref `hoynysmynxncdlptuzub` e a variável
+`HOMOLOG_SYNTHETIC_WRITE=authorized`. Ela insere pelo id reservado, não faz upsert
+e só atualiza o lote vendido sintético para apontar a venda. A quadra reservada
+não vira um quarto lote: no GIS a quadra é `blocks.block_name`.
+Esse modo não foi executado nesta etapa.
