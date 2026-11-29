@@ -22,6 +22,7 @@ import { FinanceStatCard, FinanceStatusBadge } from '@/components/finance/Financ
 import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/lib/supabase';
 import { isDevelopHomologRuntime } from '@/lib/homolog/env';
+import { financeModuleLoadDecision } from '@/lib/finance/financeModuleLoadDecision';
 import { applyTenantFilter, isPlatformAdmin, resolveRlsContext } from '@/lib/rls';
 import { ChargeWhatsAppBatchModal } from '@/components/charges/ChargeWhatsAppBatchModal';
 import { BuyerReminderHistoryPanel } from '@/components/charges/BuyerReminderHistoryPanel';
@@ -618,9 +619,14 @@ export function ChargesPageClient({ bankingUiEnabled }: ChargesPageClientProps) 
         syncAsaas: Boolean(options?.syncAsaasStatuses),
       });
 
-      if (!rlsCtx.isSuperAdmin && !resolvedTenantId) {
+      const scope = financeModuleLoadDecision({
+        isSuperAdmin: rlsCtx.isSuperAdmin,
+        tenantId: resolvedTenantId,
+      });
+      if (scope.action === 'stop') {
         setPayments([]);
         setTotalsReady(true);
+        setLoadError(scope.message);
         return;
       }
 

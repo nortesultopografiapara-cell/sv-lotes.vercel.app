@@ -7,27 +7,44 @@ export type TenantUser = {
   role: string;
 };
 
-/** Resolve o tenant/empresa ativo: perfil → company_id → DB → impersonação (super admin). */
+const TENANT_LOOKUP_SKIP_IDS = new Set(['dev-preview-user', 'demo-user-id']);
+
+/**
+ * Perfil já traz a empresa, ou o super administrador só pode usar a
+ * impersonação. A consulta ao banco fica para os demais usuários sem
+ * tenant no objeto da sessão.
+ */
+export function activeTenantLookupPlan(
+  user: TenantUser | null,
+): 'none' | 'profile' | 'impersonation' | 'database' {
+  if (!user) return 'none';
+  if (user.tenant_id || user.company_id) return 'profile';
+  if (isServerPlatformAdminRole(user.role)) return 'impersonation';
+  if (user.id && !TENANT_LOOKUP_SKIP_IDS.has(user.id)) return 'database';
+  return 'none';
+}
+
+/** Resolve o tenant/empresa ativo: perfil → impersonação → consulta do próprio usuário. */
 export async function resolveActiveTenantId(user: TenantUser | null): Promise<string | null> {
-  if (!user) return null;
+  const plan = activeTenantLookupPlan(user);
+  if (!user || plan === 'none') return null;
 
-  const profileTenant = user.tenant_id || user.company_id;
-  if (profileTenant) return profileTenant;
+  if (plan === 'profile') return user.tenant_id || user.company_id || null;
 
-  if (typeof window !== 'undefined') {
+  if (plan === 'impersonation') {
+    if (typeof window === 'undefined') return null;
     const impersonating = localStorage.getItem('impersonating_tenant_id');
-    if (impersonating && isServerPlatformAdminRole(user.role)) return impersonating;
+    return impersonating || null;
   }
 
-  if (user.id && !['dev-preview-user', 'demo-user-id'].includes(user.id)) {
-    const { data } = await supabase
-      .from('users')
-      .select('tenant_id, company_id')
-      .eq('id', user.id)
-      .maybeSingle();
-    const fromDb = data?.tenant_id || data?.company_id;
-    if (fromDb) return fromDb;
-  }
-
-  return null;
+  if (typeof window === 'undefined') return null;
+  const { supabase } = await import('@/lib/supabase');
+  const { data, error } = await supabase
+    .from('users')
+    .select('tenant_id')
+    .eq('id', user.id)
+    .maybeSingle();
+  if (error) return null;
+  const tenantId = data?.tenant_id ? String(data.tenant_id).trim() : '';
+  return tenantId || null;
 }
