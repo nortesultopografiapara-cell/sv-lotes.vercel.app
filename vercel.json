@@ -64,10 +64,5 @@
       "maxDuration": 60,
       "memory": 1024
     }
-  },
-  "git": {
-    "deploymentEnabled": {
-      "hotfix/security-runtime-probe-diagnostics": false
-    }
   }
 }
