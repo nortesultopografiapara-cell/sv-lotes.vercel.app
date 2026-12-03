@@ -67,6 +67,7 @@
     "test:inter-sale-charges-resume": "tsx scripts/mandatory-inter-sale-charges-resume-tests.ts",
     "test:inter-admin-get-reconcile": "tsx scripts/mandatory-inter-admin-get-reconcile-tests.ts",
     "test:sale-finance-pending": "tsx scripts/mandatory-sale-finance-receipt-pending-tests.ts",
+    "test:finance-installment-calendar": "tsx scripts/mandatory-finance-installment-calendar-tests.ts",
     "test:sale-balloon": "tsx scripts/mandatory-sale-balloon-installments-tests.ts",
     "test:sale-balloon-contract": "tsx scripts/mandatory-sale-balloon-contract-tests.ts",
     "test:sale-documents": "tsx scripts/mandatory-sale-documents-tests.ts",

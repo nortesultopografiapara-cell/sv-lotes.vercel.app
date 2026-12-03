@@ -25,6 +25,7 @@ import {
   type SaleBalloonFormConfig,
 } from '@/lib/saleBalloonInstallments';
 import { resolveSalePaymentMode } from '@/lib/salePaymentMode';
+import { addMonthsKeepingEndOfMonth } from '@/lib/recantoBrokerageInstallments';
 
 export type SaleFinancePayloadOptions = {
   contractModel?: unknown;
@@ -558,7 +559,7 @@ export function buildSaleEditFinancePayloads(
         }
       }
 
-      let cDate = new Date(data.first_installment_due_date + 'T12:00:00Z');
+      const firstDue = String(data.first_installment_due_date).split('T')[0];
       for (let i = 0; i < compositions.length; i++) {
         const row = compositions[i]!;
         const dueOverride = row.dueDateOverride
@@ -577,12 +578,11 @@ export function buildSaleEditFinancePayloads(
           amount: row.amount,
           base_amount: row.baseAmount,
           signal_addon_amount: row.signalAddonAmount,
-          due_date: dueOverride || cDate.toISOString().split('T')[0],
+          due_date: dueOverride || addMonthsKeepingEndOfMonth(firstDue, i),
           status: 'pendente',
           paid_amount: 0,
           paid_at: null,
         });
-        cDate.setMonth(cDate.getMonth() + 1);
       }
     }
   }

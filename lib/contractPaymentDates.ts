@@ -2,6 +2,8 @@
  * Datas de pagamento do contrato de compra e venda — fonte compartilhada.
  */
 
+import { addMonthsKeepingEndOfMonth } from '@/lib/recantoBrokerageInstallments';
+
 export type ContractFinanceReceiptRef = {
   due_date?: string | null;
   installment_number?: number | string | null;
@@ -155,12 +157,11 @@ export function formatContractDueDateLongBr(dateStr: unknown): string {
 }
 
 function addMonthsToIsoDate(isoDate: string, months: number): string | null {
-  const base = String(isoDate).split('T')[0];
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(base)) return null;
-  const d = new Date(`${base}T12:00:00Z`);
-  if (isNaN(d.getTime())) return null;
-  d.setUTCMonth(d.getUTCMonth() + months);
-  return d.toISOString().split('T')[0];
+  try {
+    return addMonthsKeepingEndOfMonth(String(isoDate).split('T')[0], months);
+  } catch {
+    return null;
+  }
 }
 
 /**
