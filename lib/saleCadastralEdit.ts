@@ -78,6 +78,7 @@ export type SaleCadastralFormLike = {
   down_payment_due_date?: string | null;
   installments_count?: string | number | null;
   first_installment_due_date?: string | null;
+  first_due_date?: string | null;
   broker_id?: string | null;
   financial_account_id?: string | null;
   lot_value?: number | null;
@@ -165,10 +166,12 @@ export function hasSaleFinancialFormChanges(input: {
   // Datas: só contam se ambos os lados estiverem preenchidos e forem diferentes.
   // Evita falso positivo quando o formulário omite/esvazia um campo já persistido
   // sem intenção financeira (ruído de hidratação).
+  const saleFirstDue = sale.first_installment_due_date ?? sale.first_due_date;
+  const formFirstDue = form.first_installment_due_date ?? form.first_due_date;
   const dueChanged =
-    (Boolean(day(sale.first_installment_due_date))
-      && Boolean(day(form.first_installment_due_date))
-      && day(sale.first_installment_due_date) !== day(form.first_installment_due_date))
+    (Boolean(day(saleFirstDue))
+      && Boolean(day(formFirstDue))
+      && day(saleFirstDue) !== day(formFirstDue))
     || (Boolean(day(sale.down_payment_due_date))
       && Boolean(day(form.down_payment_due_date))
       && day(sale.down_payment_due_date) !== day(form.down_payment_due_date));
@@ -359,11 +362,25 @@ export function buildCadastralCustomerPatch(input: {
 }
 
 export function buildCadastralSaleSpousePatch(form: SaleCadastralFormLike): Record<string, unknown> {
-  const patch: Record<string, unknown> = {
-    has_spouse: Boolean(form.has_spouse),
-  };
+  // has_spouse é flag de UI; não existe como coluna em todos os ambientes.
+  const spouseTouched =
+    typeof form.has_spouse === 'boolean'
+    || SALE_SPOUSE_DB_FIELDS.some((field) => form[field as keyof SaleCadastralFormLike] !== undefined);
+  if (!spouseTouched) {
+    return {};
+  }
+
+  const patch: Record<string, unknown> = {};
+  if (form.has_spouse === false) {
+    for (const field of SALE_SPOUSE_DB_FIELDS) {
+      patch[field] = null;
+    }
+    return patch;
+  }
+
   for (const field of SALE_SPOUSE_DB_FIELDS) {
     const raw = form[field as keyof SaleCadastralFormLike];
+    if (raw === undefined) continue;
     if (field === 'sale_spouse_cpf') {
       patch[field] = normDoc(raw) || null;
     } else if (field === 'sale_spouse_email') {
@@ -372,11 +389,6 @@ export function buildCadastralSaleSpousePatch(form: SaleCadastralFormLike): Reco
       patch[field] = String(raw || '').trim() || null;
     } else {
       patch[field] = String(raw || '').trim() || null;
-    }
-  }
-  if (!form.has_spouse) {
-    for (const field of SALE_SPOUSE_DB_FIELDS) {
-      patch[field] = null;
     }
   }
   return patch;

@@ -41,6 +41,26 @@ export type SaleCadastralEditResult = {
   financePreserved: boolean;
 };
 
+
+async function loadContractsSafe(admin: SupabaseClient, saleId: string) {
+  const full = await admin
+    .from('contracts')
+    .select('id, status, signature_status, needs_regenerar, is_current, generated_html')
+    .eq('sale_id', saleId);
+  if (!full.error) return full.data || [];
+  if (!/needs_regenerar/i.test(full.error.message || '')) {
+    throw new SaleCadastralEditError(full.error.message, 'CONTRACT_LOAD_FAILED', 500);
+  }
+  const basic = await admin
+    .from('contracts')
+    .select('id, status, signature_status, is_current, generated_html')
+    .eq('sale_id', saleId);
+  if (basic.error) {
+    throw new SaleCadastralEditError(basic.error.message, 'CONTRACT_LOAD_FAILED', 500);
+  }
+  return (basic.data || []).map((row) => ({ ...row, needs_regenerar: false }));
+}
+
 async function loadFinanceFingerprint(
   admin: SupabaseClient,
   saleId: string,
@@ -79,12 +99,7 @@ async function loadFinanceFingerprint(
     .order('id');
   const cashRows = cash.error ? [] : cash.data || [];
 
-  const { data: contracts } = await admin
-    .from('contracts')
-    .select('id, status, signature_status, needs_regenerar, is_current')
-    .eq('sale_id', saleId)
-    .order('id');
-  const contractRows = contracts || [];
+  const contractRows = await loadContractsSafe(admin, saleId);
 
   return {
     receiptIds,
@@ -285,10 +300,7 @@ export async function applySaleCadastralEdit(
 
   const financeBefore = await loadFinanceFingerprint(admin, input.saleId);
 
-  const { data: contracts } = await admin
-    .from('contracts')
-    .select('id, status, signature_status, needs_regenerar, is_current, generated_html')
-    .eq('sale_id', input.saleId);
+  const contracts = await loadContractsSafe(admin, input.saleId);
 
   const currentContract =
     (contracts || []).find((row) => row.is_current === true)
