@@ -131,6 +131,7 @@ import {
   updateSaleFromEdit,
   type SaleEditLoadedContext,
 } from "@/lib/saleEdit";
+import { classifySaleCadastralEdit } from "@/lib/saleCadastralEdit";
 import {
   parseBlockSideLength,
   resolveLotMeasuresFromBlock,
@@ -6325,6 +6326,73 @@ export default function GISMap({
                 return;
               }
               try {
+                const cadastral = classifySaleCadastralEdit({
+                  saleBefore: ctx.saleBefore,
+                  customerBefore: ctx.customerBefore,
+                  form: {
+                    ...data,
+                    final_value: data.final_value ?? data.lot_value,
+                  },
+                });
+                if (cadastral.intent === 'cpf_forbidden') {
+                  throw new Error(cadastral.reason);
+                }
+                let usedCadastralPath = false;
+                let cadastralDocumentUpdateApplied = false;
+                if (cadastral.intent === 'cadastral' || cadastral.intent === 'noop') {
+                  usedCadastralPath = true;
+                  const response = await fetch(
+                    `/api/sales/${encodeURIComponent(ctx.saleId)}/cadastral-edit`,
+                    {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        activeTenantId: user.tenant_id,
+                        form: {
+                          ...data,
+                          final_value: data.final_value ?? data.lot_value,
+                        },
+                        requestDocumentUpdate: false,
+                      }),
+                    },
+                  );
+                  const payload = await response.json().catch(() => ({}));
+                  if (!response.ok) {
+                    throw new Error(
+                      payload?.error || 'Falha ao salvar dados cadastrais',
+                    );
+                  }
+                  if (
+                    ctx.contractId
+                    && cadastral.intent === 'cadastral'
+                    && confirm(
+                      'Dados cadastrais salvos sem alterar o financeiro.\n\nDeseja marcar o contrato não assinado para atualização documental com os novos dados?\n\nContratos assinados permanecem intactos. A regeneração usa as parcelas já persistidas e não recria recebíveis.',
+                    )
+                  ) {
+                    const docRes = await fetch(
+                      `/api/sales/${encodeURIComponent(ctx.saleId)}/cadastral-edit`,
+                      {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          activeTenantId: user.tenant_id,
+                          form: {
+                            ...data,
+                            final_value: data.final_value ?? data.lot_value,
+                          },
+                          requestDocumentUpdate: true,
+                        }),
+                      },
+                    );
+                    const docPayload = await docRes.json().catch(() => ({}));
+                    if (!docRes.ok) {
+                      throw new Error(
+                        docPayload?.error || 'Falha ao marcar atualização documental',
+                      );
+                    }
+                    cadastralDocumentUpdateApplied = Boolean(docPayload?.documentUpdateApplied);
+                  }
+                } else {
                 await updateSaleFromEdit(supabase, {
                   lot: {
                     id: customerForm.lot.id,
@@ -6340,6 +6408,7 @@ export default function GISMap({
                   customerBefore: ctx.customerBefore,
                   customerId: ctx.customerId,
                 });
+                }
                 const { data: refreshedBlock } = await supabase
                   .from("blocks")
                   .select("*, customers(name)")
@@ -6364,20 +6433,38 @@ export default function GISMap({
                   );
                 }
                 setCustomerForm(null);
-                const regen =
-                  ctx.contractId &&
-                  confirm(
-                    "Venda atualizada com sucesso.\n\nO valor informado como recebido permanece em aberto. A baixa financeira continua no Financeiro, com autorização do Administrador Principal.\n\nRegere o contrato para refletir as alterações?\n\n(O contrato anterior permanece no histórico.)",
-                  );
-                if (regen && ctx.contractId) {
-                  await handleRegenerateContractFromMap({
-                    ...customerForm.lot,
-                    contractId: ctx.contractId,
-                  });
+                if (usedCadastralPath) {
+                  if (cadastralDocumentUpdateApplied && ctx.contractId) {
+                    const regenDoc = confirm(
+                      "Cadastro atualizado. O contrato não assinado foi marcado para atualização documental.\n\nRegenerar agora com os dados cadastrais novos?\n\nAs parcelas financeiras existentes serão apenas lidas — não recriadas.",
+                    );
+                    if (regenDoc) {
+                      await handleRegenerateContractFromMap({
+                        ...customerForm.lot,
+                        contractId: ctx.contractId,
+                      });
+                    } else {
+                      alert("Cadastro atualizado. Você pode regenerar o contrato depois em Contratos/mapa.");
+                    }
+                  } else {
+                    alert("Dados cadastrais atualizados. Financeiro e cronogramas SIGNAL/LOT preservados.");
+                  }
                 } else {
-                  alert(
-                    "Venda atualizada. Regere o contrato em Contratos ou pelo botão Regenerar no mapa.",
-                  );
+                  const regen =
+                    ctx.contractId &&
+                    confirm(
+                      "Venda atualizada com sucesso.\n\nO valor informado como recebido permanece em aberto. A baixa financeira continua no Financeiro, com autorização do Administrador Principal.\n\nRegere o contrato para refletir as alterações?\n\n(O contrato anterior permanece no histórico.)",
+                    );
+                  if (regen && ctx.contractId) {
+                    await handleRegenerateContractFromMap({
+                      ...customerForm.lot,
+                      contractId: ctx.contractId,
+                    });
+                  } else {
+                    alert(
+                      "Venda atualizada. Regere o contrato em Contratos ou pelo botão Regenerar no mapa.",
+                    );
+                  }
                 }
               } catch (e: unknown) {
                 alert(

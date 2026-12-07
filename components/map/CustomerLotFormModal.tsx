@@ -63,6 +63,7 @@ import {
   RECANTO_SEPARATE_SIGNAL_SIMULATION_LABEL,
   type RecantoSeparateSignalPreview,
 } from '@/lib/recantoSeparateSignalForm';
+import { shouldPersistSeparateSignalScheduleOnEdit } from '@/lib/saleCadastralEdit';
 import type { RecantoLotStartMode } from '@/lib/recantoBrokerageInstallments';
 import {
   formatRecantoLotInstallmentPreview,
@@ -1115,7 +1116,28 @@ export function CustomerLotFormModal({
         ),
         ...(isEditMode && separateSignalPreview.active
           ? {
-              persist_separate_signal_schedule: true,
+              ...(shouldPersistSeparateSignalScheduleOnEdit({
+                saleBefore: {
+                  signal_schedule_mode: 'SEPARATE',
+                  signal_installment_count:
+                    initialFormData?.signal_installment_count
+                    ?? persistedSeparate.installmentCount
+                    ?? '',
+                  signal_first_due_date:
+                    initialFormData?.signal_first_due_date
+                    ?? persistedSeparate.firstDueDate
+                    ?? '',
+                  signal_paid_at_sale:
+                    initialFormData?.signal_paid_at_sale
+                    ?? formData.signal_paid_at_sale
+                    ?? '',
+                },
+                signalInstallmentCount: separateSignalInstallmentCount,
+                signalFirstDueDate: separateSignalFirstDueDate,
+                signalPaidAtSale: formData.signal_paid_at_sale,
+              })
+                ? { persist_separate_signal_schedule: true as const }
+                : {}),
               signal_installment_count: separateSignalInstallmentCount,
               signal_first_due_date: separateSignalFirstDueDate,
               signal_remaining_payment_mode: '' as const,
