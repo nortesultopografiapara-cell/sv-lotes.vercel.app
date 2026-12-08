@@ -1258,9 +1258,10 @@ async function proveAuthorizedReceiptReachesTransport() {
   const route = fs.readFileSync(path.join(process.cwd(), 'app/api/banking/c6/charges/route.ts'), 'utf8');
   const motor = fs.readFileSync(path.join(process.cwd(), 'lib/banking/c6/c6InstallmentCharge.ts'), 'utf8');
   assert(
-    route.includes('emitC6InstallmentBoleto(auth.admin, auth.tenantId, installmentId)'),
+    /emitC6InstallmentBoleto\(\s*auth\.admin,\s*auth\.tenantId,\s*installmentId/.test(route),
     'a rota de produção chama o motor sem transporte simulado',
   );
+  assert(route.includes('authorizedByUserId: auth.userId'), 'a rota identifica o operador da sessão');
   assert(!route.includes('allowSimulatedHttp'), 'a rota de produção não injeta HTTP simulado');
   assert(
     motor.indexOf('loadC6SecretsForIntegration') < motor.indexOf('reserve_c6_bolepix'),
@@ -1843,7 +1844,7 @@ async function proveAttemptPrepare() {
   assert(actions.includes('Histórico da tentativa anterior: HTTP'), 'o HTTP anterior fica como histórico');
 
   const openApi = await import('../lib/banking/c6/c6BolepixV2OpenApi');
-  assert(openApi.C6_BOLEPIX_PREPARED_EMISSION_HELD === true, 'a tentativa preparada permanece bloqueada');
+  assert(openApi.C6_BOLEPIX_PREPARED_EMISSION_HELD === true, 'a tentativa preparada permanece bloqueada por padrão');
   const chargeActions = await import('../lib/charges/c6ChargeActions');
   const held = chargeActions.resolveC6ChargeActions({
     externalId: '',
@@ -1863,8 +1864,9 @@ async function proveAttemptPrepare() {
   assert(held.noticeTone === 'info', 'a espera não é apresentada como erro da nova tentativa');
   const emit = fs.readFileSync(path.join(process.cwd(), 'lib/banking/c6/c6InstallmentCharge.ts'), 'utf8');
   const holdAt = emit.indexOf('if (preparedAttempt && C6_BOLEPIX_PREPARED_EMISSION_HELD)');
+  const liveHomologAt = emit.indexOf('liveHomolog');
   const postAt = emit.indexOf('postC6BolepixV2Charge(');
-  assert(holdAt > 0 && postAt > holdAt, 'o servidor recusa a tentativa preparada antes do POST');
+  assert(holdAt > 0 && liveHomologAt > holdAt && postAt > liveHomologAt, 'hold global permanece, com exceção só da allowlist');
 
   const shared = await import('../lib/finance/saleChargesShared');
   const context = {

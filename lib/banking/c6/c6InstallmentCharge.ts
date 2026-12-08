@@ -88,6 +88,8 @@ export type C6InstallmentChargeOptions = {
   credentials?: C6AuthCredentials;
   transportRequest?: (plan: C6BolepixV2HttpPlan) => Promise<{ status: number; bodyText: string; contentType?: string | null }>;
   now?: Date;
+  /** Operador da sessão — usado só para gravar tentativa inédita na allowlist de homologação. */
+  authorizedByUserId?: string;
 };
 
 function clean(value: unknown): string {
@@ -347,6 +349,65 @@ export async function emitC6InstallmentBoleto(
           companyId,
           message: 'Há uma tentativa Bolepix em aberto ou com resultado incerto. Nenhuma nova emissão foi feita.',
         };
+      } else if (
+        isC6BolepixV2LiveReceipt(companyId, clean(integration.id), installmentId) &&
+        clean(options?.authorizedByUserId)
+      ) {
+        // Tentativa 1 recusada (ex.: e-mail) + título ausente no banco → prepara referência inédita na allowlist.
+        const { prepareC6BolepixAttempt } = await import('@/lib/banking/c6/c6BolepixAttempt');
+        const prepared = await prepareC6BolepixAttempt(
+          admin,
+          companyId,
+          installmentId,
+          clean(options?.authorizedByUserId),
+          options,
+        );
+        if (!prepared.prepared) {
+          return {
+            emitted: false,
+            reused: false,
+            duplicate: true,
+            needsReconciliation: true,
+            bankSlipId: null,
+            digitableLine: null,
+            barCode: null,
+            pixCopyPaste: null,
+            bolepixSpecInRepo: C6_BOLEPIX_OFFICIAL_SPEC_IN_REPO,
+            amount,
+            dueDate,
+            installmentId,
+            companyId,
+            message: prepared.message,
+          };
+        }
+        const nextAttempt = await loadOpenBolepixAttempt(admin, companyId, installmentId);
+        if (
+          !nextAttempt ||
+          clean(nextAttempt.status).toUpperCase() !== 'RESERVED' ||
+          clean(nextAttempt.c6_charge_id) ||
+          nextAttempt.last_http_status != null
+        ) {
+          return {
+            emitted: false,
+            reused: false,
+            duplicate: true,
+            needsReconciliation: true,
+            bankSlipId: null,
+            digitableLine: null,
+            barCode: null,
+            pixCopyPaste: null,
+            bolepixSpecInRepo: C6_BOLEPIX_OFFICIAL_SPEC_IN_REPO,
+            amount,
+            dueDate,
+            installmentId,
+            companyId,
+            message: 'A nova tentativa não ficou disponível para emissão. Nenhuma emissão foi feita.',
+          };
+        }
+        preparedAttempt = {
+          id: clean(nextAttempt.id),
+          external_reference_id: clean(nextAttempt.external_reference_id),
+        };
       }
     }
     if (!unsent && !preparedAttempt) {
@@ -394,22 +455,29 @@ export async function emitC6InstallmentBoleto(
   }
 
   if (preparedAttempt && C6_BOLEPIX_PREPARED_EMISSION_HELD) {
-    return {
-      emitted: false,
-      reused: false,
-      duplicate: false,
-      needsReconciliation: false,
-      bankSlipId: null,
-      digitableLine: null,
-      barCode: null,
-      pixCopyPaste: null,
-      bolepixSpecInRepo: C6_BOLEPIX_OFFICIAL_SPEC_IN_REPO,
-      amount,
-      dueDate,
-      installmentId,
-      companyId,
-      message: C6_BOLEPIX_PREPARED_HOLD_MESSAGE,
-    };
+    const preparedRef = clean(preparedAttempt.external_reference_id);
+    const liveHomolog =
+      isC6BolepixV2LiveReceipt(companyId, clean(integration.id), installmentId) &&
+      !isC6BolepixV2BlockedReference(preparedRef);
+    // Hold global preserva 979ED9…/20D87A…; a allowlist de homologação pode emitir a tentativa preparada.
+    if (!liveHomolog) {
+      return {
+        emitted: false,
+        reused: false,
+        duplicate: false,
+        needsReconciliation: false,
+        bankSlipId: null,
+        digitableLine: null,
+        barCode: null,
+        pixCopyPaste: null,
+        bolepixSpecInRepo: C6_BOLEPIX_OFFICIAL_SPEC_IN_REPO,
+        amount,
+        dueDate,
+        installmentId,
+        companyId,
+        message: C6_BOLEPIX_PREPARED_HOLD_MESSAGE,
+      };
+    }
   }
 
   const environment = clean(integration.environment).toUpperCase() as BankEnvironment;
@@ -426,7 +494,7 @@ export async function emitC6InstallmentBoleto(
       payer: {
         name: payer.name,
         tax_id: payer.documentDigits,
-        email: clean(customer.email) || undefined,
+        email: clean(customer.email).toLowerCase() || undefined,
         address: {
           street: clean(customer.address),
           number: clean(customer.address_number),
@@ -456,7 +524,7 @@ export async function emitC6InstallmentBoleto(
   const payerInput = {
     name: payer.name,
     taxId: payer.documentDigits,
-    email: clean(customer.email) || undefined,
+    email: clean(customer.email).toLowerCase() || undefined,
     address: addressLine,
     neighborhood: clean(customer.neighborhood),
     city: clean(customer.city),

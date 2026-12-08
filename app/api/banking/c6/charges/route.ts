@@ -33,7 +33,9 @@ export async function POST(request: Request) {
   if (!homologated) return denied();
 
   try {
-    const result = await emitC6InstallmentBoleto(auth.admin, auth.tenantId, installmentId);
+    const result = await emitC6InstallmentBoleto(auth.admin, auth.tenantId, installmentId, {
+      authorizedByUserId: auth.userId,
+    });
     return NextResponse.json(result);
   } catch (error) {
     if (error instanceof C6EmissionNotHomologatedError) return denied();

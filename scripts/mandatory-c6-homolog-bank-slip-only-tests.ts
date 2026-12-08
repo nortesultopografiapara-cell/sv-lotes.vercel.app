@@ -62,7 +62,7 @@ async function main() {
       amount: 10,
       dueDate: '2026-12-18',
       description: 'Homologacao sem Pix',
-      payer,
+      payer: { ...payer, email: 'SEVERINO@NORTESULTOPOGRAFIA.COM.BR' },
     },
     NOW,
   );
@@ -70,6 +70,7 @@ async function main() {
   assert.equal(payment.pix, undefined);
   assert.equal(payment.bank_slip.billing_scheme, '15');
   assert.equal(withoutPix.amount, 10);
+  assert.equal((withoutPix.payer as { email?: string }).email, 'severino@nortesultopografia.com.br');
 
   const withPix = buildC6BolepixV2EmissionBody(
     {

@@ -161,7 +161,8 @@ export function buildC6BolepixV2CreateBody(
   if (input.externalReferenceId) {
     body.external_reference_id = assertC6BolepixV2Reference(input.externalReferenceId);
   }
-  const email = String(payer.email || '').trim();
+  // C6 exige e-mail em minúsculas (regex ECMA do OpenAPI).
+  const email = String(payer.email || '').trim().toLowerCase();
   if (email) (body.payer as Record<string, unknown>).email = email;
   return body;
 }
