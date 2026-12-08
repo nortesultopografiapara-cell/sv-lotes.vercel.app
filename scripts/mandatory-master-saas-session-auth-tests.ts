@@ -8,7 +8,14 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { assertSuperAdmin } from '../lib/apiSuperAdmin';
 import { formatApiErrorMessage } from '../lib/formatApiErrorMessage';
-import { extractImpersonationTenantId } from '../lib/masterSaasSessionAuth';
+import {
+  extractImpersonationTenantId,
+  isAllowedMasterSaasOrigin,
+} from '../lib/masterSaasSessionAuth';
+import {
+  MASTER_SAAS_CASH_ROUTE_INVENTORY,
+  proposedWafExceptionsForCaixaSaas,
+} from '../lib/masterSaasCashRouteInventory';
 import {
   isVercelFirewallForbiddenPayload,
   vercelFirewallForbiddenUserMessage,
@@ -150,17 +157,36 @@ function testPlatformIsolationPreserved(): void {
 }
 
 function testInventoryDocumented(): void {
-  const inventory = {
-    generateIndividual: { path: '/api/master/saas-charges', methods: ['GET', 'POST'] },
-    generateMonthly: { path: '/api/master/saas-invoices', methods: ['GET', 'POST'] },
-    integrations: { path: '/api/master/saas-integrations-status', methods: ['GET'] },
-    diagnosticsTemp: { path: '/api/master/saas-asaas-diagnostics', methods: ['GET'] },
-    cashRead: { path: '/api/master/saas-cash', methods: ['GET'], note: 'UI também lê via Supabase client' },
-    cashSync: { path: '/api/master/saas-cash/sync-asaas', methods: ['POST'], wafExcept: false },
-  };
-  assert.equal(inventory.generateIndividual.methods.includes('POST'), true);
-  assert.equal(inventory.cashSync.wafExcept, false);
-  console.log('OK testInventoryDocumented', JSON.stringify(inventory));
+  assert.ok(MASTER_SAAS_CASH_ROUTE_INVENTORY.length >= 8);
+  const sync = MASTER_SAAS_CASH_ROUTE_INVENTORY.find(
+    (r) => r.path === '/api/master/saas-cash/sync-asaas',
+  );
+  assert.ok(sync?.wafExceptProposed === true, 'sync precisa except WAF proposto');
+  const proposed = proposedWafExceptionsForCaixaSaas();
+  assert.ok(proposed.includes('/api/master/saas-cash/sync-asaas'));
+  assert.ok(proposed.includes('/api/master/saas-cash/reprocess-paid'));
+  assert.ok(proposed.includes('/api/master/saas-cash/manual-income'));
+  assert.ok(!proposed.includes('/api/master/saas-charges'), 'charges já liberado');
+  console.log('OK testInventoryDocumented', JSON.stringify(proposed));
+}
+
+function testOriginAllowlist(): void {
+  assert.equal(isAllowedMasterSaasOrigin(null), true);
+  assert.equal(isAllowedMasterSaasOrigin('https://www.svlotes.com.br'), true);
+  assert.equal(isAllowedMasterSaasOrigin('https://evil.example'), false);
+  console.log('OK testOriginAllowlist');
+}
+
+function testStartAtRequiresConfirmation(): void {
+  const startAt = read('app/api/master/saas-cash/start-at/route.ts');
+  assert.ok(startAt.includes('SAAS_CASH_START_AT_CONFIRMATION'), 'const confirmação');
+  assert.ok(startAt.includes("confirmation !== SAAS_CASH_START_AT_CONFIRMATION"), 'gate POST');
+  const panel = read('components/master/saas/SaasCashPanel.tsx');
+  assert.ok(panel.includes('confirmation: FINANCE_START_CONFIRMATION'), 'UI envia confirmation');
+  const startAtFetch = panel.slice(panel.indexOf('handleSetCashStartAt'), panel.indexOf('handleReprocessPaid'));
+  assert.ok(startAtFetch.includes('/api/master/saas-cash/start-at'), 'fetch start-at');
+  assert.ok(!startAtFetch.includes('userId:'), 'UI marco não envia userId');
+  console.log('OK testStartAtRequiresConfirmation');
 }
 
 async function main() {
@@ -170,6 +196,8 @@ async function main() {
   await testAuthMatrix();
   testPlatformIsolationPreserved();
   testInventoryDocumented();
+  testOriginAllowlist();
+  testStartAtRequiresConfirmation();
   console.log('ALL master-saas-session-auth tests passed');
 }
 

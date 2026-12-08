@@ -58,6 +58,20 @@ export function extractImpersonationTenantId(request: Request, body?: unknown): 
   return null;
 }
 
+/** Origens permitidas para mutações Master SaaS (além de same-site sem Origin). */
+export function isAllowedMasterSaasOrigin(origin: string | null): boolean {
+  if (!origin) return true;
+  try {
+    const host = new URL(origin).hostname.toLowerCase();
+    if (host === 'localhost' || host === '127.0.0.1') return true;
+    if (host === 'www.svlotes.com.br' || host === 'svlotes.com.br') return true;
+    if (host.endsWith('.vercel.app')) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Exige sessão autenticada + role SUPER_ADMIN no banco.
  * Não consulta nem confia em userId enviado pelo navegador.
@@ -68,6 +82,20 @@ export async function requireMasterSuperAdminSession(
   supabaseAdmin: SupabaseClient,
   options?: { body?: unknown },
 ): Promise<MasterSaasSessionResult> {
+  const method = request.method.toUpperCase();
+  if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+    const origin = request.headers.get('origin');
+    if (!isAllowedMasterSaasOrigin(origin)) {
+      return {
+        ok: false,
+        response: NextResponse.json(
+          { error: 'Origem da requisição não autorizada.' },
+          { status: 403 },
+        ),
+      };
+    }
+  }
+
   const { user, configError } = await getRequestAuthUser(request);
   if (!user) {
     return {

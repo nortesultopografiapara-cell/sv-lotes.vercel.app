@@ -1044,6 +1044,8 @@ function testApiAndSecurity() {
   const startAtApi = read('app/api/master/saas-cash/start-at/route.ts');
   assert(startAtApi.includes('requireMasterSuperAdminSession'), 'start-at sessão Master');
   assert(startAtApi.includes('setSaasCashStartAt'), 'start-at salva marco');
+  assert(startAtApi.includes('SAAS_CASH_START_AT_CONFIRMATION'), 'start-at confirmação server-side');
+  assert(startAtApi.includes('ZERAR CAIXA'), 'start-at frase de confirmação');
 
   const exportLib = read('lib/saasCashExport.ts');
   assert(exportLib.includes('exportSaasCashExcel'), 'export excel');

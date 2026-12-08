@@ -208,7 +208,6 @@ export function SaasCashPanel({ companies = [], showBackLink = false }: Props) {
           credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            userId: user.id,
             fromDate,
             toDate,
             companyId: companyFilter !== 'all' ? companyFilter : undefined,
@@ -313,7 +312,7 @@ export function SaasCashPanel({ companies = [], showBackLink = false }: Props) {
           credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            userId: user.id,
+            confirmation: FINANCE_START_CONFIRMATION,
             startAt: startAtMode === 'custom' ? customStartAt : undefined,
           }),
         },
@@ -367,7 +366,6 @@ export function SaasCashPanel({ companies = [], showBackLink = false }: Props) {
           credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            userId: user.id,
             fromDate,
             toDate,
             companyId: companyFilter !== 'all' ? companyFilter : undefined,
@@ -435,7 +433,6 @@ export function SaasCashPanel({ companies = [], showBackLink = false }: Props) {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            userId: user.id,
             amount: Number(manualForm.amount),
             movementDate: manualForm.movementDate,
             description: manualForm.description,

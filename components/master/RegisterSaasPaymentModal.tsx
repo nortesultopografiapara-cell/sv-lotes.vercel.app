@@ -102,7 +102,6 @@ export function RegisterSaasPaymentModal({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          userId,
           companyId: form.companyId,
           subscriptionId: company?.subscriptionId ?? null,
           invoiceId: initialInvoiceId || null,

@@ -7,15 +7,25 @@ import {
 } from '@/lib/saasFinanceSettings';
 import { loadSaasCashView, reprocessSaasCashForPaidCharges } from '@/lib/saasCashMovements';
 import { createMasterApiPerfTracker } from '@/lib/masterApiPerfLog';
+import {
+  formatApiErrorLogPayload,
+  formatApiErrorMessage,
+} from '@/lib/formatApiErrorMessage';
 import { requireMasterSuperAdminSession } from '@/lib/masterSaasSessionAuth';
 
 export const runtime = 'nodejs';
 export const maxDuration = 300;
 
+/** Confirmação explícita exigida no servidor (UI: digitar a mesma frase). */
+export const SAAS_CASH_START_AT_CONFIRMATION = 'ZERAR CAIXA';
+
 export async function POST(request: Request) {
   const { client: supabaseAdmin, error: configError } = createServiceSupabase();
   if (!supabaseAdmin) {
-    return NextResponse.json({ error: configError }, { status: 500 });
+    return NextResponse.json(
+      { error: formatApiErrorMessage(configError, 'Service role não configurada.') },
+      { status: 500 },
+    );
   }
 
   try {
@@ -25,6 +35,19 @@ export async function POST(request: Request) {
       return session.response;
     }
     const actorUserId = session.userId;
+
+    const confirmation = String(
+      body.confirmation ?? body.confirmText ?? body.startAtConfirmText ?? '',
+    ).trim();
+    if (confirmation !== SAAS_CASH_START_AT_CONFIRMATION) {
+      return NextResponse.json(
+        {
+          error:
+            'Confirmação explícita obrigatória para alterar o marco financeiro. Digite ZERAR CAIXA.',
+        },
+        { status: 400 },
+      );
+    }
 
     const startAtIso = body.startAt
       ? parseSaasCashStartAtInput(String(body.startAt))
@@ -79,7 +102,16 @@ export async function POST(request: Request) {
       backfill: reprocess.backfill,
     });
   } catch (e: unknown) {
-    const message = e instanceof Error ? e.message : 'Erro ao definir marco inicial';
+    const message = formatApiErrorMessage(e, 'Erro ao definir marco inicial');
+    console.error(
+      '[saas-cash-start-at]',
+      JSON.stringify(
+        formatApiErrorLogPayload(e, {
+          status: 500,
+          route: '/api/master/saas-cash/start-at',
+        }),
+      ),
+    );
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
