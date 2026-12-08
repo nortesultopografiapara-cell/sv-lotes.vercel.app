@@ -37,6 +37,7 @@ import {
 import {
   C6_BOLEPIX_PREPARED_EMISSION_HELD,
   C6_BOLEPIX_PREPARED_HOLD_MESSAGE,
+  C6_BOLEPIX_V2_WEBHOOK_ONLY_SETTLEMENT,
   isC6BolepixV2ArchivedReceipt,
   isC6BolepixV2BlockedReference,
   isC6BolepixV2HomologBankSlipOnly,
@@ -108,7 +109,17 @@ export type C6InstallmentChargeOptions = {
   authorizedByUserId?: string;
   /** false = consulta bancária sem settleC6PaidSlip (auditoria / purpose=status). */
   settle?: boolean;
+  /** Origem da liquidação. Com WEBHOOK_ONLY, só `webhook` pode baixar. */
+  settlementSource?: 'webhook' | 'query' | 'sweep';
 };
+
+function resolveC6QuerySettleAllowed(options?: C6InstallmentChargeOptions): boolean {
+  if (options?.settle === false) return false;
+  if (C6_BOLEPIX_V2_WEBHOOK_ONLY_SETTLEMENT) {
+    return options?.settlementSource === 'webhook';
+  }
+  return options?.settle !== false;
+}
 
 function clean(value: unknown): string {
   return String(value || '').trim();
@@ -1283,7 +1294,7 @@ export async function queryC6InstallmentBoleto(
     await restoreC6Homolog017OfficialPixIfMissing(admin, companyId, installmentId);
     charge = (await existingCharge(admin, companyId, installmentId)) || charge;
 
-    const allowSettle = options?.settle !== false;
+    const allowSettle = resolveC6QuerySettleAllowed(options);
     let settlement: C6SettlementResult | null = null;
     if (allowSettle && decision.writesFinance && charge && official?.c6Id) {
       const slip = c6BolepixV2PaymentsToV1SlipShape({
@@ -1333,7 +1344,7 @@ export async function queryC6InstallmentBoleto(
   );
   const slip = readOfficialC6BankSlip(result.evidence.responseBody);
   if (!slip) throw new Error('Consulta C6 sem o contrato oficial do boleto.');
-  const allowSettle = options?.settle !== false;
+  const allowSettle = resolveC6QuerySettleAllowed(options);
   const settlement =
     allowSettle && String(slip.status || '').toUpperCase() === 'PAID'
       ? await settleC6PaidSlip(admin, { companyId, charge, slip })

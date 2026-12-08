@@ -361,6 +361,7 @@ async function main() {
   const panel = fs.readFileSync(path.join(root, 'components/finance/C6BankConfigPanel.tsx'), 'utf8');
   assert(receiver.includes('executeC6BankSlipGet') && receiver.includes('processC6WebhookNotification'), 'o receptor consulta o boleto');
   assert(receiver.includes('settleV2Receipt') && receiver.includes('queryC6InstallmentBoleto'), 'o receptor confirma Bolepix V2 pela consulta oficial');
+  assert(receiver.includes("settlementSource: 'webhook'"), 'o receptor marca a origem webhook na liquidação');
   assert(!receiver.includes('allowSimulatedHttp'), 'o receptor não usa consulta simulada');
   assert(panel.includes('Não cadastrado no Banco C6'), 'a tela não mostra o webhook como cadastrado');
   assert(panel.includes('Conciliação automática desligada'), 'a conciliação automática permanece desligada');

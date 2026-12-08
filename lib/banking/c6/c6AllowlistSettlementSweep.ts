@@ -6,6 +6,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
+  C6_BOLEPIX_V2_ALLOWLIST_SWEEP_ENABLED,
   C6_BOLEPIX_V2_SETTLEMENT_RELEASED_RECEIPTS,
   isC6BolepixV2SettlementAllowlistActive,
 } from '@/lib/banking/c6/c6BolepixV2OpenApi';
@@ -29,7 +30,7 @@ export async function runC6AllowlistSettlementSweep(
   admin: SupabaseClient,
   options?: { settle?: boolean },
 ): Promise<{ active: boolean; items: C6AllowlistSweepItem[] }> {
-  if (!isC6BolepixV2SettlementAllowlistActive()) {
+  if (!C6_BOLEPIX_V2_ALLOWLIST_SWEEP_ENABLED || !isC6BolepixV2SettlementAllowlistActive()) {
     return { active: false, items: [] };
   }
   const settle = options?.settle !== false;
@@ -38,6 +39,7 @@ export async function runC6AllowlistSettlementSweep(
     try {
       const result = await queryC6InstallmentBoleto(admin, row.companyId, row.receiptId, {
         settle,
+        settlementSource: 'sweep',
       });
       items.push({
         companyId: row.companyId,

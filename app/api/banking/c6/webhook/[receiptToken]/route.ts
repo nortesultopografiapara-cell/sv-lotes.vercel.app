@@ -70,6 +70,7 @@ export async function POST(
     settleV2Receipt: async ({ integration, financeReceiptId }) => {
       const queried = await queryC6InstallmentBoleto(client, integration.companyId, financeReceiptId, {
         settle: true,
+        settlementSource: 'webhook',
       });
       return queried.settlement;
     },

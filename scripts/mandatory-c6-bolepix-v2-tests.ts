@@ -592,10 +592,19 @@ async function main() {
     settlementGates.isC6BolepixV2SettlementPermitted(
       'f26f2331-1885-4ac6-8d0e-4131cc8a8014',
       'b5cc1de3-172b-4926-a528-36cebc14db51',
+      'aa35f316-d8bc-4efc-ba09-bebad1684782',
+      false,
+    ),
+    'allowlist permite liquidar o 018 mesmo com settlement_enabled false',
+  );
+  assert(
+    !settlementGates.isC6BolepixV2SettlementPermitted(
+      'f26f2331-1885-4ac6-8d0e-4131cc8a8014',
+      'b5cc1de3-172b-4926-a528-36cebc14db51',
       '567dd13c-7b2a-4067-a238-8b08181c5752',
       false,
     ),
-    'allowlist permite liquidar o 017 mesmo com settlement_enabled false',
+    '017 permanece fora da allowlist de liquidação do teste final',
   );
   const restoreSrc = fs.readFileSync(
     path.join(process.cwd(), 'lib/banking/c6/c6Homolog017PixRestore.ts'),
@@ -603,6 +612,7 @@ async function main() {
   );
   assert(
     restoreSrc.includes('C6_BOLEPIX_V2_HOMOLOG_017_OFFICIAL_PIX_EMV') &&
+      restoreSrc.includes('C6_BOLEPIX_V2_HOMOLOG_017_RECEIPT_ID') &&
       restoreSrc.includes('Não fabrica EMV novo') &&
       !restoreSrc.includes('settle_company_c6_bank_slip'),
     'restauração do EMV 017 não liquida e usa só o EMV oficial',
@@ -611,9 +621,9 @@ async function main() {
     settlementGates.isC6BolepixV2SettlementReleasedReceipt(
       'f26f2331-1885-4ac6-8d0e-4131cc8a8014',
       'b5cc1de3-172b-4926-a528-36cebc14db51',
-      '567dd13c-7b2a-4067-a238-8b08181c5752',
+      'aa35f316-d8bc-4efc-ba09-bebad1684782',
     ),
-    'allowlist de liquidação libera só o 017',
+    'allowlist de liquidação libera só o 018 / L91',
   );
   assert(
     !settlementGates.isC6BolepixV2SettlementReleasedReceipt(
@@ -774,7 +784,10 @@ async function main() {
   assert(openApi.C6_BOLEPIX_V2_ARCHIVED_RECEIPTS.length === 1, 'a parcela antiga permanece arquivada');
   assert(openApi.C6_BOLEPIX_V2_HOMOLOG_MODALITY === 'BOLEPIX_PIX', 'modalidade atual é Bolepix com Pix');
   assert(openApi.C6_BOLEPIX_V2_RELEASED_RECEIPTS[0].receiptId === openApi.C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER, 'allowlist aponta ao recebível de homologação');
-  assert(openApi.C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER === '567dd13c-7b2a-4067-a238-8b08181c5752', 'UUID real Mundo Novo LT92 Bolepix');
+  assert(openApi.C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER === 'aa35f316-d8bc-4efc-ba09-bebad1684782', 'UUID real Mundo Novo LT91 webhook final');
+  assert(openApi.C6_BOLEPIX_V2_HOMOLOG_017_RECEIPT_ID === '567dd13c-7b2a-4067-a238-8b08181c5752', 'UUID 017 preservado para restauração EMV');
+  assert(openApi.C6_BOLEPIX_V2_WEBHOOK_ONLY_SETTLEMENT === true, 'baixa só via webhook no teste final');
+  assert(openApi.C6_BOLEPIX_V2_ALLOWLIST_SWEEP_ENABLED === false, 'sweep desligado no teste final');
   assert(
     !openApi.isC6BolepixV2LiveReceipt(
       'f26f2331-1885-4ac6-8d0e-4131cc8a8014',

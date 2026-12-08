@@ -103,13 +103,27 @@ export const C6_BOLEPIX_V2_ARCHIVED_RECEIPTS: readonly {
 ];
 
 /**
- * Recebível oficial de homologação C6 (BOLEPIX_PIX).
- * Venda teste: Mundo Novo QD05 LT92 · Severino · R$ 5,00 · venc. 15/12/2026 · Conta C6.
- * Sale `3ba5809c-0080-41c4-8229-cc7193faf855` · contrato 000000017/2026.
- * O receipt BANK_SLIP_ONLY anterior (`5b3c6f69-…` / 016) permanece fora da allowlist.
+ * Recebível oficial de homologação C6 (BOLEPIX_PIX) — teste final webhook V2.
+ * Venda: Mundo Novo QD05 LT91 · Severino · R$ 5,00 · Conta C6.
+ * Sale `2b50477d-fd4b-4650-bb29-fcce5210e306` · contrato 000000018/2026.
+ * Contrato 017 / receipt `567dd13c-…` permanece preservado e fora da allowlist.
+ * O receipt BANK_SLIP_ONLY (`5b3c6f69-…` / 016) permanece fora da allowlist.
  */
 export const C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER =
+  'aa35f316-d8bc-4efc-ba09-bebad1684782' as const;
+
+/** Receipt pago do contrato 017 — só restauração de EMV, sem nova emissão/liquidação. */
+export const C6_BOLEPIX_V2_HOMOLOG_017_RECEIPT_ID =
   '567dd13c-7b2a-4067-a238-8b08181c5752' as const;
+
+/**
+ * Durante o teste final do webhook, a baixa financeira só pode nascer do receptor V2.
+ * Consulta GET e sweep não liquidam mesmo com settle=true.
+ */
+export const C6_BOLEPIX_V2_WEBHOOK_ONLY_SETTLEMENT = true as const;
+
+/** Sweep allowlist desligado enquanto o teste comprova origem webhook. */
+export const C6_BOLEPIX_V2_ALLOWLIST_SWEEP_ENABLED = false as const;
 
 /**
  * Pix EMV oficial do create HTTP 201 do contrato 017 (evidência de homologação).
@@ -143,7 +157,7 @@ export const C6_BOLEPIX_V2_BLOCKED_REFERENCES = [
  * Allowlist temporária de liquidação financeira.
  * Enquanto não estiver vazia, somente estes receipts podem gravar caixa/baixa
  * (consulta, webhook e rotinas). Não libera a empresa inteira.
- * Contrato 017 / Bolepix L92 pago em 08/12/2026.
+ * Contrato 018 / Bolepix L91 — homologação final webhook V2.
  */
 export const C6_BOLEPIX_V2_SETTLEMENT_RELEASED_RECEIPTS: readonly {
   companyId: string;
@@ -198,7 +212,7 @@ export function isC6BolepixV2SettlementPermitted(
 }
 
 export function isC6BolepixV2Homolog017Receipt(receiptId: string): boolean {
-  return String(receiptId || '').trim() === C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER;
+  return String(receiptId || '').trim() === C6_BOLEPIX_V2_HOMOLOG_017_RECEIPT_ID;
 }
 
 export function isC6BolepixV2ArchivedReceipt(companyId: string, receiptId: string): boolean {

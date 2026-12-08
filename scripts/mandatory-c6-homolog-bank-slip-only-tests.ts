@@ -34,7 +34,7 @@ const payer = {
 async function main() {
   assert.equal(C6_BOLEPIX_V2_HOMOLOG_MODALITY, 'BOLEPIX_PIX');
   assert.equal(isC6BolepixV2HomologBankSlipOnly(), false);
-  assert.equal(C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER, '567dd13c-7b2a-4067-a238-8b08181c5752');
+  assert.equal(C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER, 'aa35f316-d8bc-4efc-ba09-bebad1684782');
   assert.equal(C6_BOLEPIX_V2_URL.PRODUCTION, 'https://baas-api.c6bank.info/v2/bank_slips');
   assert.equal(c6BolepixV2Endpoint('PRODUCTION'), C6_BOLEPIX_V2_URL.PRODUCTION);
 

@@ -7,7 +7,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   C6_BOLEPIX_V2_HOMOLOG_017_OFFICIAL_PIX_EMV,
-  C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER,
+  C6_BOLEPIX_V2_HOMOLOG_017_RECEIPT_ID,
   C6_BOLEPIX_V2_RELEASED_INTEGRATIONS,
 } from '@/lib/banking/c6/c6BolepixV2OpenApi';
 
@@ -20,7 +20,7 @@ export async function restoreC6Homolog017OfficialPixIfMissing(
   const receipt = String(financeReceiptId || '').trim();
   const expected = C6_BOLEPIX_V2_RELEASED_INTEGRATIONS[0];
   if (!company || !receipt) return { restored: false, reason: 'Parâmetros inválidos.' };
-  if (receipt !== C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER) {
+  if (receipt !== C6_BOLEPIX_V2_HOMOLOG_017_RECEIPT_ID) {
     return { restored: false, reason: 'Fora do receipt de homologação 017.' };
   }
   if (company !== expected.companyId) {
