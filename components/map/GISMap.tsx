@@ -133,6 +133,11 @@ import {
 } from "@/lib/saleEdit";
 import { classifySaleCadastralEdit } from "@/lib/saleCadastralEdit";
 import {
+  classifyDueDateOnlyEdit,
+  DUE_DATE_EDIT_CROSS_SCHEDULE_CONFIRM_MESSAGE,
+  DUE_DATE_EDIT_SUCCESS_REGENERATE_PROMPT,
+} from "@/lib/saleDueDateEdit";
+import {
   parseBlockSideLength,
   resolveLotMeasuresFromBlock,
   type ChanfreInfo,
@@ -6393,6 +6398,49 @@ export default function GISMap({
                     cadastralDocumentUpdateApplied = Boolean(docPayload?.documentUpdateApplied);
                   }
                 } else {
+                const dueOnlyClass = classifyDueDateOnlyEdit({
+                  saleBefore: ctx.saleBefore,
+                  form: {
+                    ...data,
+                    final_value: data.final_value ?? data.lot_value,
+                  },
+                });
+                if (dueOnlyClass.isDueDateOnly) {
+                  let confirmCross = false;
+                  if (dueOnlyClass.bothSchedulesChanged) {
+                    const ok = confirm(
+                      `${DUE_DATE_EDIT_CROSS_SCHEDULE_CONFIRM_MESSAGE}\n\nValores e UUIDs das parcelas serão preservados.`,
+                    );
+                    if (!ok) {
+                      throw new Error('Alteração dos dois cronogramas não confirmada.');
+                    }
+                    confirmCross = true;
+                  }
+                  const dueRes = await fetch(
+                    `/api/sales/${encodeURIComponent(ctx.saleId)}/due-date-edit`,
+                    {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      credentials: 'include',
+                      body: JSON.stringify({
+                        activeTenantId: user.tenant_id,
+                        confirmCrossScheduleDueEdit: confirmCross,
+                        form: {
+                          ...data,
+                          final_value: data.final_value ?? data.lot_value,
+                          confirm_cross_schedule_due_edit: confirmCross,
+                        },
+                      }),
+                    },
+                  );
+                  const duePayload = await dueRes.json().catch(() => ({}));
+                  if (!dueRes.ok) {
+                    throw new Error(
+                      duePayload?.error || 'Falha ao atualizar vencimentos',
+                    );
+                  }
+                  (ctx as { _dueDateOnlyEdit?: boolean })._dueDateOnlyEdit = true;
+                } else {
                 await updateSaleFromEdit(supabase, {
                   lot: {
                     id: customerForm.lot.id,
@@ -6408,6 +6456,7 @@ export default function GISMap({
                   customerBefore: ctx.customerBefore,
                   customerId: ctx.customerId,
                 });
+                }
                 }
                 const { data: refreshedBlock } = await supabase
                   .from("blocks")
@@ -6448,6 +6497,20 @@ export default function GISMap({
                     }
                   } else {
                     alert("Dados cadastrais atualizados. Financeiro e cronogramas SIGNAL/LOT preservados.");
+                  }
+                } else if ((ctx as { _dueDateOnlyEdit?: boolean })._dueDateOnlyEdit) {
+                  const regen =
+                    ctx.contractId &&
+                    confirm(DUE_DATE_EDIT_SUCCESS_REGENERATE_PROMPT);
+                  if (regen && ctx.contractId) {
+                    await handleRegenerateContractFromMap({
+                      ...customerForm.lot,
+                      contractId: ctx.contractId,
+                    });
+                  } else {
+                    alert(
+                      "Vencimentos atualizados. Você pode regenerar o contrato depois em Contratos ou pelo mapa.",
+                    );
                   }
                 } else {
                   const regen =

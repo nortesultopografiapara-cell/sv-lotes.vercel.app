@@ -21,6 +21,10 @@ import {
 import { runGuardedAsaasCreate } from './asaasChargeAttempt';
 import { createSupabaseAsaasChargeAttemptPorts } from './companyAsaasChargeAttemptStore';
 import {
+  completeSaleChargeEmission,
+  reserveSaleChargeEmission,
+} from '@/lib/saleChargeEmissionReservation';
+import {
   assertAsaasSeparateScheduleChargeAllowed,
   buildAsaasInstallmentChargeDescription,
 } from './asaasSeparateScheduleCharge';
@@ -365,49 +369,74 @@ async function createCompanyChargeWithBillingType(
   const payerDocument = assertPayerDocumentPresent(installment.customers);
   const description = buildChargeDescription(installment);
 
-  const guarded = await runGuardedAsaasCreate({
-    ...createSupabaseAsaasChargeAttemptPorts(admin, {
-      companyId: input.companyId,
-      installmentId: input.installmentId,
-      saleId: installment.sale_id,
-      projectId: installment.project_id || null,
-      scheduleGroup: installment.schedule_group || null,
-    }),
-    findRemote: async () => {
-      const found = await asaasCompanyFindActivePaymentByExternalReference(
-        apiKey,
-        environment,
-        input.installmentId,
-      );
-      const paymentId = String(found?.id || '').trim();
-      return paymentId ? { id: paymentId } : null;
-    },
-    createRemote: async () => {
-      const customerId = await asaasCompanyFindOrCreateCustomer(apiKey, environment, {
-        name: customerName,
-        cpfCnpj: payerDocument,
-        email: installment.customers?.email || undefined,
-        externalReference: input.companyId,
-      });
-      const created = await asaasCompanyCreatePayment(apiKey, environment, {
-        customerId,
-        billingType: asaasBillingType,
-        value: amount,
-        dueDate,
-        description,
-        externalReference: input.installmentId,
-        split: preparedSplit.remoteSplits.length ? preparedSplit.remoteSplits : undefined,
-      });
-      return { id: String(created.payment.id || ''), result: created };
-    },
+  const saleEmissionReservation = await reserveSaleChargeEmission(admin, {
+    companyId: input.companyId,
+    saleId: String(installment.sale_id || ''),
+    financeReceiptId: input.installmentId,
+    provider: 'ASAAS',
   });
+
+  let guarded;
+  try {
+    guarded = await runGuardedAsaasCreate({
+      ...createSupabaseAsaasChargeAttemptPorts(admin, {
+        companyId: input.companyId,
+        installmentId: input.installmentId,
+        saleId: installment.sale_id,
+        projectId: installment.project_id || null,
+        scheduleGroup: installment.schedule_group || null,
+      }),
+      findRemote: async () => {
+        const found = await asaasCompanyFindActivePaymentByExternalReference(
+          apiKey,
+          environment,
+          input.installmentId,
+        );
+        const paymentId = String(found?.id || '').trim();
+        return paymentId ? { id: paymentId } : null;
+      },
+      createRemote: async () => {
+        const customerId = await asaasCompanyFindOrCreateCustomer(apiKey, environment, {
+          name: customerName,
+          cpfCnpj: payerDocument,
+          email: installment.customers?.email || undefined,
+          externalReference: input.companyId,
+        });
+        const created = await asaasCompanyCreatePayment(apiKey, environment, {
+          customerId,
+          billingType: asaasBillingType,
+          value: amount,
+          dueDate,
+          description,
+          externalReference: input.installmentId,
+          split: preparedSplit.remoteSplits.length ? preparedSplit.remoteSplits : undefined,
+        });
+        return { id: String(created.payment.id || ''), result: created };
+      },
+    });
+  } catch (asaasError) {
+    await completeSaleChargeEmission(admin, {
+      reservationId: saleEmissionReservation.reservationId,
+      ownerToken: saleEmissionReservation.ownerToken,
+      success: false,
+      error: asaasError instanceof Error ? asaasError.message : 'falha Asaas',
+    });
+    throw asaasError;
+  }
 
   const alreadyStored = await getCompanyAsaasChargeByPaymentId(
     admin,
     input.companyId,
     guarded.asaasPaymentId,
   );
-  if (alreadyStored) return alreadyStored;
+  if (alreadyStored) {
+    await completeSaleChargeEmission(admin, {
+      reservationId: saleEmissionReservation.reservationId,
+      ownerToken: saleEmissionReservation.ownerToken,
+      success: true,
+    });
+    return alreadyStored;
+  }
 
   const recovered = guarded.result
     ? guarded.result
@@ -453,6 +482,11 @@ async function createCompanyChargeWithBillingType(
     });
   }
 
+  await completeSaleChargeEmission(admin, {
+    reservationId: saleEmissionReservation.reservationId,
+    ownerToken: saleEmissionReservation.ownerToken,
+    success: true,
+  });
   return inserted;
 }
 

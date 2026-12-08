@@ -98,6 +98,7 @@ export const CONTRACT_SIGNATURE_ACCESS_SELECT = [
   'sale_id',
   'status',
   'signature_status',
+  'needs_regenerar',
   ...CONTRACT_HTML_READ_COLUMNS,
 ].join(', ');
 
@@ -567,6 +568,11 @@ function assertContractEligibleForSignature(
   if (['client_signed'].includes(status)) {
     throw new SaleContractSignatureError(
       'Aguardando assinatura do vendedor. Não é possível reenviar até concluir a assinatura bilateral.',
+    );
+  }
+  if (contract.needs_regenerar === true) {
+    throw new SaleContractSignatureError(
+      'O contrato está desatualizado após alteração financeira. Regenerar o documento antes de enviar para assinatura.',
     );
   }
   if (!readStoredContractHtml(contract)) {

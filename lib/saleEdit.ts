@@ -84,10 +84,19 @@ import {
   buildRecantoInstallmentSalesSnapshot,
   normalizeRecantoInstallmentDefinitionMode,
 } from '@/lib/recantoFixedInstallmentPlan';
+import {
+  classifyDueDateOnlyEdit,
+  DUE_DATE_EDIT_CHARGES_BLOCKED_MESSAGE,
+} from '@/lib/saleDueDateEdit';
 
 export function canEditCompletedSale(role?: string | null): boolean {
   return isPartnerPanelAdmin(role);
 }
+
+export { DUE_DATE_EDIT_CHARGES_BLOCKED_MESSAGE };
+
+export const DUE_DATE_EDIT_USE_API_MESSAGE =
+  'Alteração de vencimentos deve usar POST /api/sales/[saleId]/due-date-edit.';
 
 export type SaleEditLoadedContext = {
   saleId: string;
@@ -392,12 +401,33 @@ export async function updateSaleFromEdit(
     customerBefore: Record<string, unknown>;
     customerId: string;
   },
-): Promise<{ contractId: string | null; financeChanged: boolean }> {
+): Promise<{
+  contractId: string | null;
+  financeChanged: boolean;
+  dueDateOnly?: boolean;
+  needsRegenerarMarked?: boolean;
+}> {
   const { lot, tenantId, userId, data, saleBefore, customerBefore, customerId } =
     params;
   const saleId = lot.saleId;
   const finalPrice = data.lot_value;
   const brokerId = data.broker_id?.trim() ? data.broker_id : null;
+
+  // Caminho due-date-only: bloqueia escrita pelo cliente browser (B1).
+  // Persistência autorizada somente em POST /api/sales/[saleId]/due-date-edit.
+  const dueOnlyClass = classifyDueDateOnlyEdit({
+    saleBefore,
+    form: data as unknown as Record<string, unknown>,
+  });
+  if (dueOnlyClass.isDueDateOnly) {
+    const saleCompany = String(
+      saleBefore.company_id || saleBefore.tenant_id || '',
+    ).trim();
+    if (saleCompany && saleCompany !== tenantId) {
+      throw new Error('Venda não pertence à empresa da sessão.');
+    }
+    throw new Error(DUE_DATE_EDIT_USE_API_MESSAGE);
+  }
 
   const { data: companyRow } = await supabase
     .from('companies')

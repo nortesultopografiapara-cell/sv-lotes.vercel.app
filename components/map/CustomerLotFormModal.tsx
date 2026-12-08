@@ -180,6 +180,8 @@ export type LotFormConfirmPayload = LotFormState & {
   lot_value: number;
   final_value: number;
   installment_value: number;
+  /** Confirmação explícita quando sinal e lote mudam de vencimento juntos. */
+  confirm_cross_schedule_due_edit?: boolean;
 };
 
 /** Campos legíveis em modais GIS (fundo claro; evita herdar text-white do tema global). */

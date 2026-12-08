@@ -38,6 +38,10 @@ import type { InterOAuthCredentials, InterOAuthFetchFn } from '@/lib/banking/int
 import { resolveCustomerDocumentDigits } from '@/lib/customerIdentity';
 import { isValidBrazilianTaxDocument } from '@/lib/inputMasks';
 import {
+  completeSaleChargeEmission,
+  reserveSaleChargeEmission,
+} from '@/lib/saleChargeEmissionReservation';
+import {
   COMPANY_ASAAS_FINE_PERCENT,
   COMPANY_ASAAS_INTEREST_PERCENT_MONTHLY,
 } from '@/lib/finance/asaasCompanyLateFees';
@@ -683,7 +687,26 @@ export async function createInterInstallmentCharge(
     mora: { codigo: 'TAXAMENSAL', taxa: COMPANY_ASAAS_INTEREST_PERCENT_MONTHLY },
   };
 
-  const created = await createInterCobranca(creds, createPayload, { fetchFn: input.fetchFn });
+  const reservation = await reserveSaleChargeEmission(admin, {
+    companyId: input.companyId,
+    saleId,
+    financeReceiptId: input.installmentId,
+    provider: 'INTER',
+  });
+
+  let created;
+  try {
+    created = await createInterCobranca(creds, createPayload, { fetchFn: input.fetchFn });
+  } catch (emitError) {
+    await completeSaleChargeEmission(admin, {
+      reservationId: reservation.reservationId,
+      ownerToken: reservation.ownerToken,
+      success: false,
+      error: emitError instanceof Error ? emitError.message : 'falha Inter HTTP',
+    });
+    throw emitError;
+  }
+
   const idempotencyKey = buildInterChargeIdempotencyKey(input.companyId, input.installmentId);
   const now = new Date().toISOString();
   const insertRow = {
@@ -732,6 +755,11 @@ export async function createInterInstallmentCharge(
         input.installmentId,
       );
       if (again?.id) {
+        await completeSaleChargeEmission(admin, {
+          reservationId: reservation.reservationId,
+          ownerToken: reservation.ownerToken,
+          success: true,
+        });
         try {
           await refreshInterChargeArtifacts(admin, {
             companyId: input.companyId,
@@ -749,6 +777,12 @@ export async function createInterInstallmentCharge(
         };
       }
     }
+    await completeSaleChargeEmission(admin, {
+      reservationId: reservation.reservationId,
+      ownerToken: reservation.ownerToken,
+      success: false,
+      error: insertErr.message,
+    });
     throw new Error(insertErr.message);
   }
 
@@ -770,6 +804,12 @@ export async function createInterInstallmentCharge(
   } catch {
     /* external_id já persistido; artefatos podem chegar via Atualizar dados */
   }
+
+  await completeSaleChargeEmission(admin, {
+    reservationId: reservation.reservationId,
+    ownerToken: reservation.ownerToken,
+    success: true,
+  });
 
   return {
     chargeId: String(inserted.id),

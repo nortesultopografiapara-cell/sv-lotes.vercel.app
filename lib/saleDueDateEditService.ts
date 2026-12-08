@@ -1,0 +1,243 @@
+/**
+ * Serviço server-side — alteração exclusiva de vencimentos.
+ * Exige admin Supabase (service role) + RPC apply_sale_due_date_edit.
+ * Sem fallback inseguro para o browser / apply_sale_edit_finance.
+ */
+
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { isPartnerPanelAdmin } from '@/lib/partnerPanelAdmin';
+import {
+  assessDueDateEditEligibility,
+  classifyDueDateOnlyEdit,
+  DUE_DATE_EDIT_INCONCLUSIVE_BLOCKED_MESSAGE,
+  DUE_DATE_EDIT_NOT_DUE_ONLY_MESSAGE,
+  planDueDateOnlyUpdates,
+  probeDueDateEditBankAndFinanceState,
+  type DueDateReceiptRef,
+} from '@/lib/saleDueDateEdit';
+
+export class SaleDueDateEditError extends Error {
+  code: string;
+  status: number;
+
+  constructor(message: string, code: string, status = 400) {
+    super(message);
+    this.name = 'SaleDueDateEditError';
+    this.code = code;
+    this.status = status;
+  }
+}
+
+export type SaleDueDateEditResult = {
+  ok: true;
+  financeChanged: boolean;
+  dueDateOnly: true;
+  updatedReceiptIds: string[];
+  salePatch: Record<string, string | null>;
+  needsRegenerarMarked: boolean;
+  rpc: 'apply_sale_due_date_edit';
+};
+
+function isSeparateSale(sale: Record<string, unknown>): boolean {
+  return String(sale.signal_schedule_mode || '').trim().toUpperCase() === 'SEPARATE';
+}
+
+export async function applySaleDueDateEdit(
+  admin: SupabaseClient,
+  input: {
+    saleId: string;
+    tenantId: string;
+    userId: string;
+    callerRole?: string | null;
+    form: Record<string, unknown>;
+    confirmCrossSchedule?: boolean;
+  },
+): Promise<SaleDueDateEditResult> {
+  if (!isPartnerPanelAdmin(input.callerRole)) {
+    throw new SaleDueDateEditError(
+      'Apenas administradores podem alterar vencimentos da venda.',
+      'DUE_DATE_EDIT_DENIED',
+      403,
+    );
+  }
+
+  const saleId = String(input.saleId || '').trim();
+  const tenantId = String(input.tenantId || '').trim();
+  if (!saleId || !tenantId) {
+    throw new SaleDueDateEditError('Venda e empresa são obrigatórias.', 'INVALID', 400);
+  }
+
+  const { data: sale, error: saleErr } = await admin
+    .from('sales')
+    .select('*')
+    .eq('id', saleId)
+    .maybeSingle();
+  if (saleErr) {
+    throw new SaleDueDateEditError(saleErr.message, 'SALE_LOAD_FAILED', 500);
+  }
+  if (!sale) {
+    throw new SaleDueDateEditError('Venda não encontrada.', 'SALE_NOT_FOUND', 404);
+  }
+
+  const saleTenant = String(
+    (sale as { tenant_id?: string; company_id?: string }).tenant_id
+      || (sale as { company_id?: string }).company_id
+      || '',
+  ).trim();
+  if (!saleTenant || saleTenant !== tenantId) {
+    throw new SaleDueDateEditError(
+      'A venda não pertence a esta empresa.',
+      'TENANT_MISMATCH',
+      403,
+    );
+  }
+
+  const saleBefore = sale as Record<string, unknown>;
+  const classification = classifyDueDateOnlyEdit({
+    saleBefore,
+    form: input.form,
+  });
+  if (!classification.isDueDateOnly) {
+    throw new SaleDueDateEditError(
+      DUE_DATE_EDIT_NOT_DUE_ONLY_MESSAGE,
+      'NOT_DUE_ONLY',
+      400,
+    );
+  }
+
+  const probe = await probeDueDateEditBankAndFinanceState(admin, {
+    saleId,
+    companyId: tenantId,
+  });
+  const eligibility = assessDueDateEditEligibility({
+    classification,
+    confirmCrossSchedule: input.confirmCrossSchedule === true,
+    openCharges: probe.openCharges,
+    cancelledCharges: probe.cancelledCharges,
+    paidReceipts: probe.paidReceipts,
+    signedContract: probe.signedContract,
+    inconclusive: probe.inconclusive,
+  });
+  if (!eligibility.eligible) {
+    throw new SaleDueDateEditError(
+      eligibility.blockedReason || DUE_DATE_EDIT_INCONCLUSIVE_BLOCKED_MESSAGE,
+      String(eligibility.code || 'blocked').toUpperCase(),
+      eligibility.code === 'signed' || eligibility.code === 'charges' || eligibility.code === 'paid'
+        ? 409
+        : 400,
+    );
+  }
+
+  const { data: receiptRows, error: receiptErr } = await admin
+    .from('finance_receipts')
+    .select(
+      'id, status, paid_at, paid_amount, amount, installment_number, schedule_group, due_date',
+    )
+    .eq('sale_id', saleId);
+  if (receiptErr) {
+    throw new SaleDueDateEditError(
+      DUE_DATE_EDIT_INCONCLUSIVE_BLOCKED_MESSAGE,
+      'RECEIPTS_INCONCLUSIVE',
+      409,
+    );
+  }
+
+  const plan = planDueDateOnlyUpdates({
+    receipts: (receiptRows || []) as DueDateReceiptRef[],
+    classification,
+    signalFirstDueDate: String(input.form.signal_first_due_date || ''),
+    entryDueDate: String(input.form.down_payment_due_date || ''),
+    lotFirstDueDate: String(input.form.first_installment_due_date || ''),
+    separate: isSeparateSale(saleBefore),
+  });
+  if (plan.blocked) {
+    throw new SaleDueDateEditError(plan.blocked, 'PLAN_BLOCKED', 400);
+  }
+
+  // Rechecagem imediata (concorrência).
+  const probe2 = await probeDueDateEditBankAndFinanceState(admin, {
+    saleId,
+    companyId: tenantId,
+  });
+  const eligibility2 = assessDueDateEditEligibility({
+    classification,
+    confirmCrossSchedule: true,
+    openCharges: probe2.openCharges,
+    cancelledCharges: probe2.cancelledCharges,
+    paidReceipts: probe2.paidReceipts,
+    signedContract: probe2.signedContract,
+    inconclusive: probe2.inconclusive,
+  });
+  if (!eligibility2.eligible) {
+    throw new SaleDueDateEditError(
+      eligibility2.blockedReason || DUE_DATE_EDIT_INCONCLUSIVE_BLOCKED_MESSAGE,
+      String(eligibility2.code || 'blocked').toUpperCase(),
+      409,
+    );
+  }
+
+  const salePatch: Record<string, string | null> = {};
+  for (const key of [
+    'signal_first_due_date',
+    'first_installment_due_date',
+    'down_payment_due_date',
+  ] as const) {
+    if (key in plan.salePatch) {
+      salePatch[key] = plan.salePatch[key] ?? null;
+    }
+  }
+
+  const atomic = await admin.rpc('apply_sale_due_date_edit', {
+    p_sale_id: saleId,
+    p_actor_user_id: input.userId,
+    p_expected_tenant_id: tenantId,
+    p_sale_patch: salePatch,
+    p_updates: plan.updates,
+  });
+
+  const rawError = String(atomic.error?.message || '');
+  const missingRpc =
+    String((atomic.error as { code?: string } | null)?.code || '') === 'PGRST202' ||
+    /schema cache|could not find the function|does not exist/i.test(rawError);
+
+  if (missingRpc) {
+    throw new SaleDueDateEditError(
+      'A função de vencimentos ainda não está instalada neste ambiente. Aplique a migration authorize antes de usar este fluxo.',
+      'MIGRATION_REQUIRED',
+      503,
+    );
+  }
+
+  const payload = (atomic.data || {}) as {
+    ok?: boolean;
+    message?: string;
+    code?: string;
+    updatedReceiptIds?: string[];
+  };
+
+  if (atomic.error || payload.ok !== true) {
+    throw new SaleDueDateEditError(
+      String(
+        payload.message ||
+          rawError ||
+          'A atualização dos vencimentos não foi concluída. Nenhuma parcela foi alterada.',
+      ),
+      String(payload.code || 'RPC_FAILED').toUpperCase(),
+      409,
+    );
+  }
+
+  const updatedReceiptIds = (payload.updatedReceiptIds || plan.updates.map((row) => row.id)).map(
+    String,
+  );
+
+  return {
+    ok: true,
+    financeChanged: true,
+    dueDateOnly: true,
+    updatedReceiptIds,
+    salePatch,
+    needsRegenerarMarked: true,
+    rpc: 'apply_sale_due_date_edit',
+  };
+}
