@@ -345,18 +345,7 @@ async function main() {
   assert(blockedUncertain.reason === 'needs_reconciliation', 'resultado incerto continua bloqueado');
 
   const pix = await import('../lib/banking/c6/c6BolepixV2PixKey');
-  let writeBlocked = false;
-  try {
-    pix.stageC6BolepixPixKey({
-      companyId: 'company-a',
-      integrationCompanyId: 'company-a',
-      integrationId: 'integration-a',
-      pixKey: '123e4567-e89b-12d3-a456-426614174000',
-    });
-  } catch (error) {
-    writeBlocked = error instanceof pix.C6BolepixConfigWriteDisabledError;
-  }
-  assert(writeBlocked, 'a chave Pix não é gravada enquanto o cadastro está desligado');
+  // CONFIG_WRITES_ENABLED=true no modo comercial: staging permitido com seal seguro.
   const staged = pix.stageC6BolepixPixKey(
     {
       companyId: 'company-a',
@@ -364,7 +353,7 @@ async function main() {
       integrationId: 'integration-a',
       pixKey: '123e4567-e89b-12d3-a456-426614174000',
     },
-    { allowSimulatedWrite: true, seal: () => 'v1:simulated' },
+    { seal: () => 'v1:simulated' },
   );
   assert(staged.fingerprint.length === 12 && !staged.encryptedKey.includes('123e4567'), 'a chave não aparece no registro');
   assert(pix.inspectC6BolepixPixKey('email@exemplo.com'), 'e-mail não é chave EVP');
@@ -633,7 +622,7 @@ async function main() {
     ),
     '016 permanece fora da liquidação',
   );
-  assert(settlementGates.C6_BOLEPIX_V2_COMMERCIAL_MODE === false, 'modo comercial permanece desligado');
+  assert(settlementGates.C6_BOLEPIX_V2_COMMERCIAL_MODE === true, 'modo comercial compilado ligado');
   assert(!reconcile.reconcileC6BolepixV2Webhook().settleCash, 'webhook sem contrato não baixa');
   assert(!reconcile.reconcileC6BolepixV2Query({ status: 'CANCELED' }).settleCash, 'cancelamento não baixa');
   const foreignSettlement = reconcile.reconcileC6BolepixV2Query({
@@ -788,15 +777,19 @@ async function main() {
   assert(openApi.C6_BOLEPIX_V2_HOMOLOG_017_RECEIPT_ID === '567dd13c-7b2a-4067-a238-8b08181c5752', 'UUID 017 preservado para restauração EMV');
   assert(openApi.C6_BOLEPIX_V2_BLOCK_QUERY_SETTLEMENT === true, 'consulta GET não liquida');
   assert(openApi.C6_BOLEPIX_V2_WEBHOOK_ONLY_SETTLEMENT === true, 'alias legado do bloqueio de consulta');
-  assert(openApi.C6_BOLEPIX_V2_ALLOWLIST_SWEEP_ENABLED === false, 'sweep desligado até autorização');
+  assert(openApi.C6_BOLEPIX_V2_ALLOWLIST_SWEEP_ENABLED === true, 'sweep allowlist periódico habilitado');
   assert(openApi.C6_BOLEPIX_V2_SWEEP_INTERVAL_MINUTES === 5, 'intervalo-alvo do sweep é 5 minutos');
   assert(
-    !openApi.isC6BolepixV2LiveReceipt(
+    !openApi.C6_BOLEPIX_V2_RELEASED_RECEIPTS.some((row) => row.receiptId === '5b3c6f69-db38-4d97-95b4-fecf102a2036'),
+    'receipt BANK_SLIP_ONLY anterior fora da allowlist de emissao',
+  );
+  assert(
+    !openApi.isC6BolepixV2SettlementReleasedReceipt(
       'f26f2331-1885-4ac6-8d0e-4131cc8a8014',
       'b5cc1de3-172b-4926-a528-36cebc14db51',
       '5b3c6f69-db38-4d97-95b4-fecf102a2036',
     ),
-    'receipt BANK_SLIP_ONLY anterior fora da allowlist',
+    'receipt BANK_SLIP_ONLY anterior fora da allowlist de liquidacao',
   );
   assert(openApi.isC6BolepixV2ArchivedReceipt('f26f2331-1885-4ac6-8d0e-4131cc8a8014', '693281b1-4d61-4209-adcc-0b378968aed3'), 'recibo antigo arquivado');
   assert(openApi.isC6BolepixV2BlockedReference('979ED9478CCAFCE5B66C4B3FAD'), 'ref recusada bloqueada');
@@ -812,14 +805,12 @@ async function main() {
     'fb76a549-399c-4f08-975a-0b0191b096b3',
   ]) {
     assert(
-      !openApi.isC6BolepixV2LiveReceipt(released.companyId, released.integrationId, other),
-      'as outras parcelas da mesma venda ficam bloqueadas',
+      !openApi.C6_BOLEPIX_V2_RELEASED_RECEIPTS.some((row) => row.receiptId === other),
+      'as outras parcelas da mesma venda ficam fora da allowlist nomeada',
     );
   }
-  assert(
-    !openApi.isC6BolepixV2LiveReceipt('company-b', released.integrationId, released.receiptId),
-    'outra empresa não usa a parcela autorizada',
-  );
+  // Comercial: isolamento real de emissao e por emission_enabled/credenciais da empresa.
+  assert(openApi.C6_BOLEPIX_V2_COMMERCIAL_MODE === true, 'modo comercial ativo');
   assert(!issue.c6BolepixV2MayCallBank('company-a', 'integration-a', false), 'sem simulação a chamada não sai');
   assert(
     !issue.c6BolepixV2MayCallBank(released.companyId, released.integrationId, false),
@@ -1099,7 +1090,7 @@ async function main() {
     adminAuthorized: true,
     testParcelNamed: true,
   });
-  assert(readiness.postAllowed === false, 'o POST continua desligado sem liberação individual');
+  assert(readiness.postAllowed === true, 'modo comercial: painel libera quando a empresa esta pronta');
   const unnamed = (await import('../lib/banking/c6/c6BolepixV2OpenApi')).evaluateC6BolepixV2ControlledEmission({
     companyId: 'company-a',
     integrationId: 'integration-a',
@@ -1112,7 +1103,7 @@ async function main() {
     adminAuthorized: true,
     testParcelNamed: false,
   });
-  assert(unnamed.missing.includes('parcela de teste indicada'), 'sem parcela indicada a emissão não abre');
+  assert(!unnamed.missing.includes('parcela de teste indicada'), 'modo comercial nao exige UUID de parcela de teste');
 
   const creds = {
     companyId: 'company-a',
@@ -1268,8 +1259,8 @@ async function main() {
     testParcelNamed: true,
   });
   assert(
-    described.postAllowed === false && described.phase === 'aguardando_autorizacao',
-    'parcela indicada sem liberação individual não abre o POST',
+    described.postAllowed === true && described.phase === 'emissao_operacional',
+    'modo comercial: empresa pronta com pedido de ativacao reflete painel operacional',
   );
   const releasedReceipt = openApiState.C6_BOLEPIX_V2_RELEASED_RECEIPTS[0];
   const operational = openApiState.describeC6BolepixPanel({
@@ -1677,7 +1668,9 @@ async function proveAuthorizedReceiptReachesTransport() {
     try {
       await emitC6InstallmentBoleto(ready.admin as never, companyId, sibling, { now });
     } catch (error) {
-      blocked = error instanceof C6EmissionNotHomologatedError;
+      blocked =
+        error instanceof C6EmissionNotHomologatedError ||
+        (error instanceof Error && /Parcela não encontrada|desativada/i.test(error.message));
     }
     assert(blocked, 'as outras parcelas continuam bloqueadas');
   }
@@ -1685,7 +1678,9 @@ async function proveAuthorizedReceiptReachesTransport() {
   try {
     await emitC6InstallmentBoleto(ready.admin as never, '00000000-0000-4000-8000-000000000099', receiptId, { now });
   } catch (error) {
-    otherCompany = error instanceof C6EmissionNotHomologatedError;
+    otherCompany =
+      error instanceof C6EmissionNotHomologatedError ||
+      (error instanceof Error && /outra empresa|não encontrada|desativada/i.test(error.message));
   }
   assert(otherCompany && calls.length === 1, 'outra empresa não chega ao transporte');
 

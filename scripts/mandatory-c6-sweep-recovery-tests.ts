@@ -21,11 +21,11 @@ function assert(cond: boolean, msg: string) {
 }
 
 assert(C6_BOLEPIX_V2_BLOCK_QUERY_SETTLEMENT === true, 'consulta GET não liquida');
-assert(C6_BOLEPIX_V2_ALLOWLIST_SWEEP_ENABLED === false, 'sweep global permanece desligado');
+assert(C6_BOLEPIX_V2_ALLOWLIST_SWEEP_ENABLED === true, 'sweep allowlist periódico habilitado');
 assert(C6_BOLEPIX_V2_SWEEP_INTERVAL_MINUTES === 5, 'intervalo-alvo 5 minutos');
 
 const plan = planC6AllowlistSettlementSweep({ settle: true });
-assert(plan.enabled === false, 'plano reporta sweep desligado');
+assert(plan.enabled === true, 'plano reporta sweep ligado');
 assert(
   plan.receipts.some((row) => row.receiptId === C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER),
   'plano lista o recebível 018 da allowlist',
@@ -33,7 +33,7 @@ assert(
 
 const recovery = planC6SingleReceiptRecovery(C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER);
 assert(recovery.authorizedInAllowlist === true, '018 está na allowlist');
-assert(recovery.sweepEnabled === false, 'sweep periódico permanece desligado');
+assert(recovery.sweepEnabled === true, 'sweep periódico ligado para allowlist');
 assert(recovery.oneShotExecutable === true, 'one-shot allowlist disponível sem flag periódico');
 assert(recovery.blockers.length === 0, '018 sem blockers de allowlist');
 assert(recovery.operation.includes("settlementSource=sweep"), 'usa origem sweep');
@@ -76,10 +76,7 @@ assert(cron.includes('oneShotReceiptId'), 'cron aceita recuperação pontual all
 assert(cron.includes('runC6SingleReceiptRecovery'), 'cron chama recuperação pontual');
 
 const vercel = fs.readFileSync(path.join(root, 'vercel.json'), 'utf8');
-assert(
-  !vercel.includes('c6-allowlist-settlement-sweep'),
-  'cron C6 não está cadastrado em vercel.json nesta etapa',
-);
+assert(vercel.includes('c6-allowlist-settlement-sweep') && vercel.includes('*/5 * * * *'), 'cron C6 cadastrado a cada 5 minutos');
 
 const charges = fs.readFileSync(
   path.join(root, 'app/api/banking/c6/charges/route.ts'),
@@ -88,3 +85,5 @@ const charges = fs.readFileSync(
 assert(charges.includes("purpose === 'settle'"), 'GET só liquida com purpose=settle explícito');
 
 console.log('C6_SWEEP_RECOVERY_OK');
+
+

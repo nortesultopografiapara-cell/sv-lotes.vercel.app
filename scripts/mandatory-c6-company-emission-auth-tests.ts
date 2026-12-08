@@ -201,8 +201,12 @@ async function main() {
   assert(stored.status === 'DRAFT', 'o status DRAFT permanece');
   assert(readC6BolepixActivationRequested(stored.metadata) === true, 'a autorização permanece gravada');
   assert(readC6EmissionEnabled(stored.metadata) === false, 'a autorização não liga emission_enabled');
+  const afterRequest = await filterC6BolepixAuthorizedReceipts(homolog as never, companyId, [entrada, ...siblings]);
+  assert(afterRequest.length === 0, 'pedido de ativacao nao liga emission_enabled nem libera parcelas no modo comercial');
+  await setC6CompanyEmissionEnabled(homolog as never, companyId, true);
   const after = await filterC6BolepixAuthorizedReceipts(homolog as never, companyId, [entrada, ...siblings]);
-  assert(after.length === 1 && after[0] === entrada, 'depois da autorização só a entrada habilita o botão');
+  assert(after.includes(entrada), 'com emission_enabled a entrada fica autorizada');
+  assert(!after.includes('693281b1-4d61-4209-adcc-0b378968aed3'), 'arquivada permanece fora');
   const otherCompany = await filterC6BolepixAuthorizedReceipts(homolog as never, COMPANY_B, [entrada]);
   assert(otherCompany.length === 0, 'outra empresa não herda a autorização');
 

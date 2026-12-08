@@ -58,15 +58,17 @@ export const C6_BOLEPIX_V2_REFERENCE_PATTERN = /^[A-Z0-9]{26}$/;
  * Sozinha não emite: a parcela também precisa estar na lista abaixo.
  */
 export const C6_BOLEPIX_V2_LIVE_CALLS_ENABLED = true as const;
-export const C6_BOLEPIX_V2_CONFIG_WRITES_ENABLED = false as const;
+/** Permite gravar chave Pix EVP por empresa (sem expor o valor). */
+export const C6_BOLEPIX_V2_CONFIG_WRITES_ENABLED = true as const;
 
 /**
  * Modo comercial multiempresa.
  * false = mantém allowlist/homologação controlada.
- * true (só após aprovação técnica) = emissão por empresa com emission_enabled,
- * preservando archived receipts e referências bloqueadas.
+ * true = emissão por empresa com emission_enabled (sem UUID no código),
+ * preservando archived receipts, referências bloqueadas e allowlist de sweep.
+ * Não liga emissão sozinho e não libera lote.
  */
-export const C6_BOLEPIX_V2_COMMERCIAL_MODE: boolean = false;
+export const C6_BOLEPIX_V2_COMMERCIAL_MODE: boolean = true;
 
 /**
  * A tentativa preparada permanece RESERVED.
@@ -126,12 +128,12 @@ export const C6_BOLEPIX_V2_BLOCK_QUERY_SETTLEMENT = true as const;
 export const C6_BOLEPIX_V2_WEBHOOK_ONLY_SETTLEMENT = C6_BOLEPIX_V2_BLOCK_QUERY_SETTLEMENT;
 
 /**
- * Sweep allowlist / cron de recuperação.
- * false = preparado, mas não habilitado em Production nesta etapa.
+ * Sweep allowlist / cron de recuperação da S.V Topografia.
+ * Restrito a C6_BOLEPIX_V2_SETTLEMENT_RELEASED_RECEIPTS (não é liberação global).
  */
-export const C6_BOLEPIX_V2_ALLOWLIST_SWEEP_ENABLED = false as const;
+export const C6_BOLEPIX_V2_ALLOWLIST_SWEEP_ENABLED = true as const;
 
-/** Intervalo-alvo do cron de recuperação (minutos). Não cadastrado em vercel.json enquanto o flag estiver false. */
+/** Intervalo do cron de recuperação (minutos). */
 export const C6_BOLEPIX_V2_SWEEP_INTERVAL_MINUTES = 5 as const;
 
 /**
@@ -204,8 +206,9 @@ export function isC6BolepixV2SettlementReleasedReceipt(
 
 /**
  * Permissão de liquidação financeira.
- * Allowlist ativa → só receipts liberados.
- * Allowlist vazia (modo comercial futuro) → depende do flag da empresa no chamador.
+ * Receipts da allowlist de homologação: sempre liberados.
+ * Comercial: settlement_enabled da própria empresa, sem UUID no código.
+ * Allowlist ativa sem match e sem comercial: bloqueado.
  */
 export function isC6BolepixV2SettlementPermitted(
   companyId: string,
@@ -214,8 +217,14 @@ export function isC6BolepixV2SettlementPermitted(
   companySettlementEnabled: boolean,
 ): boolean {
   if (isC6BolepixV2ArchivedReceipt(companyId, receiptId)) return false;
+  if (isC6BolepixV2SettlementReleasedReceipt(companyId, integrationId, receiptId)) {
+    return true;
+  }
+  if (C6_BOLEPIX_V2_COMMERCIAL_MODE === true && companySettlementEnabled === true) {
+    return true;
+  }
   if (isC6BolepixV2SettlementAllowlistActive()) {
-    return isC6BolepixV2SettlementReleasedReceipt(companyId, integrationId, receiptId);
+    return false;
   }
   return companySettlementEnabled === true;
 }
@@ -273,16 +282,8 @@ export function isC6BolepixV2LiveReceipt(
   receiptId: string,
 ): boolean {
   if (isC6BolepixV2ArchivedReceipt(companyId, receiptId)) return false;
-  if (C6_BOLEPIX_V2_COMMERCIAL_MODE === true) {
-    // Comercial: a allowlist deixa de ser o único gate; archived/blocked continuam.
-    // A ativação real ainda exige emission_enabled + credenciais da própria empresa no transporte.
-    return (
-      C6_BOLEPIX_V2_LIVE_CALLS_ENABLED === true &&
-      Boolean(String(companyId || '').trim()) &&
-      Boolean(String(integrationId || '').trim()) &&
-      Boolean(String(receiptId || '').trim())
-    );
-  }
+  // LiveReceipt permanece na allowlist de homologação (UUID).
+  // Comercial multiempresa usa ReceiptCandidate + emission_enabled (async).
   if (!isC6BolepixV2LiveRelease(companyId, integrationId)) return false;
   const receipt = String(receiptId || '').trim();
   return C6_BOLEPIX_V2_RELEASED_RECEIPTS.some(
@@ -324,6 +325,10 @@ export function evaluateC6BolepixV2ControlledEmission(input: {
   if (!input.migrationConfirmed) missing.push('migration confirmada');
   if (!input.reservationReady) missing.push('reserva idempotente');
   if (!input.adminAuthorized) missing.push('permissão administrativa');
+  if (C6_BOLEPIX_V2_COMMERCIAL_MODE === true) {
+    // Comercial: sem UUID fixo; a emissão real ainda exige emission_enabled no banco.
+    return { postAllowed: missing.length === 0, missing };
+  }
   if (!input.testParcelNamed) missing.push('parcela de teste indicada');
   const released = isC6BolepixV2LiveRelease(input.companyId, input.integrationId);
   if (!released) missing.push('liberação individual da integração');

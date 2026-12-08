@@ -28,7 +28,11 @@ import {
   isC6EmissionActivated,
   readC6BolepixActivationRequested,
   readC6EmissionEnabled,
+  readC6SettlementEnabled,
+  readC6WebhookEnabled,
 } from '@/lib/banking/c6/c6EmissionAuthorization';
+import { C6_BOLEPIX_V2_COMMERCIAL_MODE } from '@/lib/banking/c6/c6BolepixV2OpenApi';
+import { readC6AllowlistSweepPanel } from '@/lib/banking/c6/c6AllowlistSettlementSweep';
 import { isC6ConfigPersistBlocked, isC6RemoteOperationBlocked } from '@/lib/banking/c6/c6EmitGuard';
 import {
   parseC6CertificateCredential,
@@ -242,9 +246,13 @@ function buildPublicResponse(
     financialAccountId,
     active: false,
     emissionEnabled: readC6EmissionEnabled(row.metadata),
+    settlementEnabled: readC6SettlementEnabled(row.metadata),
+    webhookEnabled: readC6WebhookEnabled(row.metadata),
+    commercialMode: C6_BOLEPIX_V2_COMMERCIAL_MODE === true,
     bolepixActivationRequested: readC6BolepixActivationRequested(row.metadata),
     boletoIntent: readIntent(row.metadata, 'boleto'),
     bolepixIntent: readIntent(row.metadata, 'bolepix'),
+    sweep: readC6AllowlistSweepPanel(row.metadata),
   };
 }
 

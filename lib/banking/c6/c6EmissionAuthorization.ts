@@ -4,7 +4,11 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { isC6BolepixV2LiveReceipt } from '@/lib/banking/c6/c6BolepixV2OpenApi';
+import {
+  C6_BOLEPIX_V2_COMMERCIAL_MODE,
+  isC6BolepixV2ArchivedReceipt,
+  isC6BolepixV2LiveReceipt,
+} from '@/lib/banking/c6/c6BolepixV2OpenApi';
 
 type IntegrationRow = {
   id: string;
@@ -55,7 +59,7 @@ export function readC6CommercialReadyFlags(metadata: unknown): {
   };
 }
 
-/** Recibos que o servidor aceita emitir agora. A lista compilada não basta sem o pedido do administrador. */
+/** Recibos que o servidor aceita emitir agora. Comercial exige emission_enabled; homologação usa LiveReceipt. */
 export async function filterC6BolepixAuthorizedReceipts(
   admin: SupabaseClient,
   companyId: string,
@@ -63,6 +67,12 @@ export async function filterC6BolepixAuthorizedReceipts(
 ): Promise<string[]> {
   const row = await loadOwnC6Integration(admin, companyId);
   if (!row || String(row.status || '').toUpperCase() === 'DISABLED') return [];
+  if (C6_BOLEPIX_V2_COMMERCIAL_MODE === true) {
+    if (!readC6EmissionEnabled(row.metadata)) return [];
+    if (!(await hasOwnCredentials(admin, row.id))) return [];
+    if (!(await hasOwnLinkedAccount(admin, companyId, row.id))) return [];
+    return receiptIds.filter((receiptId) => !isC6BolepixV2ArchivedReceipt(companyId, receiptId));
+  }
   if (!readC6BolepixActivationRequested(row.metadata)) return [];
   return receiptIds.filter((receiptId) => isC6BolepixV2LiveReceipt(companyId, row.id, receiptId));
 }

@@ -1,6 +1,6 @@
 /**
- * Cron de recuperação C6 (allowlist).
- * Periódico: desligado por C6_BOLEPIX_V2_ALLOWLIST_SWEEP_ENABLED (não cadastrar em vercel.json).
+ * Cron de recuperação C6 (allowlist S.V Topografia).
+ * Periódico: C6_BOLEPIX_V2_ALLOWLIST_SWEEP_ENABLED + vercel.json.
  * One-shot: ?oneShotReceiptId=<uuid> com CRON_SECRET — só receipts da allowlist.
  */
 
@@ -92,9 +92,13 @@ async function handle(request: Request) {
     const result = await runC6AllowlistSettlementSweep(admin, { settle: true });
     return NextResponse.json({
       ok: true,
-      skipped: false,
       mode: 'periodic',
+      scheduler: 'vercel_cron',
+      skipped: result.skipped,
+      reason: result.reason,
       active: result.active,
+      startedAt: result.startedAt,
+      finishedAt: result.finishedAt,
       intervalMinutes: C6_BOLEPIX_V2_SWEEP_INTERVAL_MINUTES,
       items: result.items.map((item) => ({
         companyId: item.companyId,
@@ -107,7 +111,7 @@ async function handle(request: Request) {
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Erro no sweep C6.';
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: message, mode: 'periodic' }, { status: 500 });
   }
 }
 

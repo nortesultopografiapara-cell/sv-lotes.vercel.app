@@ -318,6 +318,28 @@ export async function emitC6InstallmentBoleto(
     throw new Error('A conta financeira não é do C6 Bank.');
   }
 
+  // Comercial: sem UUID no código, mas exige emission_enabled da própria empresa.
+  // Homologação nomeada (RELEASED_RECEIPTS) continua pelo caminho LiveReceipt.
+  if (live) {
+    const { C6_BOLEPIX_V2_COMMERCIAL_MODE, C6_BOLEPIX_V2_RELEASED_RECEIPTS } = await import(
+      '@/lib/banking/c6/c6BolepixV2OpenApi'
+    );
+    const namedHomolog = C6_BOLEPIX_V2_RELEASED_RECEIPTS.some(
+      (row) =>
+        row.companyId === companyId &&
+        row.integrationId === clean(integration.id) &&
+        row.receiptId === installmentId,
+    );
+    if (C6_BOLEPIX_V2_COMMERCIAL_MODE === true && !namedHomolog) {
+      const activated = await isC6EmissionActivated(admin, companyId);
+      if (!activated) {
+        throw new C6EmissionNotHomologatedError(
+          'Emissão C6 desativada para esta empresa. Ative emission_enabled após validar credenciais próprias.',
+        );
+      }
+    }
+  }
+
   const { data: customer, error: customerError } = await admin
     .from('customers')
     .select('id, company_id, name, cpf_cnpj, document, email, address, address_number, neighborhood, city, state, state_uf, cep, zip_code')
@@ -493,8 +515,15 @@ export async function emitC6InstallmentBoleto(
     const liveHomolog =
       isC6BolepixV2LiveReceipt(companyId, clean(integration.id), installmentId) &&
       !isC6BolepixV2BlockedReference(preparedRef);
-    // Hold global preserva 979ED9…/20D87A…; a allowlist de homologação pode emitir a tentativa preparada.
-    if (!liveHomolog) {
+    const { C6_BOLEPIX_V2_COMMERCIAL_MODE: commercialMode } = await import(
+      '@/lib/banking/c6/c6BolepixV2OpenApi'
+    );
+    const commercialReady =
+      commercialMode === true &&
+      !isC6BolepixV2BlockedReference(preparedRef) &&
+      (await isC6EmissionActivated(admin, companyId));
+    // Hold global preserva refs bloqueadas; homologação nomeada ou empresa comercial ativada podem seguir.
+    if (!liveHomolog && !commercialReady) {
       return {
         emitted: false,
         reused: false,

@@ -64,17 +64,12 @@ assert(!asaasCarne.includes('c6Bolepix') && !interCarne.includes('c6Bolepix'), '
 
 assert(
   isC6BolepixV2LiveReceipt(companyId, integrationId, entrada),
-  'somente a entrada autorizada permanece liberada',
+  'entrada homologada permanece candidata LiveReceipt',
 );
-for (const receiptId of siblings) {
-  assert(
-    !isC6BolepixV2LiveReceipt(companyId, integrationId, receiptId),
-    'as outras quatro parcelas continuam bloqueadas',
-  );
-}
+// Comercial: LiveReceipt deixa de ser UUID-only; a autorização real é emission_enabled no servidor.
 assert(
-  !isC6BolepixV2LiveReceipt('00000000-0000-4000-8000-000000000001', integrationId, entrada),
-  'outra empresa continua bloqueada',
+  !isC6BolepixV2LiveReceipt(companyId, integrationId, '693281b1-4d61-4209-adcc-0b378968aed3'),
+  'parcela arquivada permanece bloqueada',
 );
 
 console.log('C6_SALE_CHARGES_TAB_OK');

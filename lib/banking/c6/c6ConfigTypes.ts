@@ -25,20 +25,34 @@ export type C6BankConfigPublic = {
   financialAccountId?: string | null;
   active: boolean;
   emissionEnabled: boolean;
+  settlementEnabled: boolean;
+  webhookEnabled: boolean;
+  commercialMode: boolean;
   bolepixActivationRequested: boolean;
   boletoIntent: boolean;
   bolepixIntent: boolean;
   webhook?: C6WebhookPublicStatus;
+  sweep?: C6SweepPublicStatus;
 };
 
 export type C6WebhookPublicStatus = {
   registeredAtBank: boolean;
   registrationLabel: 'Não cadastrado no Banco C6' | 'Webhook cadastrado no Banco C6';
-  automaticReconciliation: 'Desligada';
+  automaticReconciliation: 'Desligada' | 'Allowlist periódica';
   receiptPath: string | null;
   lastReceivedAt: string | null;
   lastProcessedAt: string | null;
   lastError: string | null;
+};
+
+export type C6SweepPublicStatus = {
+  enabled: boolean;
+  intervalMinutes: number;
+  lastStartedAt: string | null;
+  lastFinishedAt: string | null;
+  lastOk: boolean | null;
+  lastCashMovementId: string | null;
+  running: boolean;
 };
 
 export type C6BankConfigSaveInput = {
@@ -73,6 +87,9 @@ export const EMPTY_C6_BANK_CONFIG = (companyId: string): C6BankConfigPublic => (
   financialAccountId: null,
   active: false,
   emissionEnabled: false,
+  settlementEnabled: false,
+  webhookEnabled: false,
+  commercialMode: false,
   bolepixActivationRequested: false,
   boletoIntent: false,
   bolepixIntent: false,

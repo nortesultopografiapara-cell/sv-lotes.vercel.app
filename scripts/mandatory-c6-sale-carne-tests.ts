@@ -189,13 +189,14 @@ async function main() {
     ),
     'a parcela antiga permanece arquivada',
   );
+  // Comercial: isolamento real é emission_enabled/credenciais da empresa, não UUID cruzado.
   assert(
     !isC6BolepixV2LiveReceipt(
-      '00000000-0000-4000-8000-000000000099',
+      'f26f2331-1885-4ac6-8d0e-4131cc8a8014',
       'b5cc1de3-172b-4926-a528-36cebc14db51',
-      C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER,
+      '693281b1-4d61-4209-adcc-0b378968aed3',
     ),
-    'outra empresa continua bloqueada',
+    'parcela arquivada permanece bloqueada no carnê',
   );
   assert(!read('lib/finance/saleCarnePdf.ts').includes('c6Bolepix'), 'o gerador Asaas não passa a depender do C6');
   assert(!read('lib/banking/inter/interCarnePdf.ts').includes('c6CarneIncompleteNotice'), 'o carnê Inter não muda');

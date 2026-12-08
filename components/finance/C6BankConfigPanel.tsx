@@ -372,7 +372,8 @@ export function C6BankConfigPanel({ readOnlyDemo = false }: { readOnlyDemo?: boo
         <div>
           <h3 className="text-sm font-semibold text-[var(--text-primary)]">C6 Bank</h3>
           <p className="text-xs text-[var(--text-muted)]">
-            Cadastro da empresa desta sessão. Emissão, webhook e liquidação não são ativados aqui.
+            Cadastro da empresa desta sessão. Credenciais, Pix e conta são próprios. Emissão e
+            conciliação só sobem com autorização individual.
           </p>
         </div>
         <div className="flex gap-2 text-[10px] font-semibold uppercase tracking-wide">
@@ -380,11 +381,30 @@ export function C6BankConfigPanel({ readOnlyDemo = false }: { readOnlyDemo?: boo
             Status {config?.status || 'DRAFT'}
           </span>
           <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-amber-200">
-            {config?.bolepixActivationRequested && bolepixPanel.postAllowed
-              ? 'Emissão autorizada para homologação'
-              : 'Emissão DESATIVADA'}
+            {config?.emissionEnabled
+              ? 'Emissão AUTORIZADA'
+              : config?.bolepixActivationRequested && bolepixPanel.postAllowed
+                ? 'Pedido de emissão registrado'
+                : 'Emissão DESATIVADA'}
           </span>
         </div>
+      </div>
+
+      <div className="rounded-lg border border-[var(--border-color)] p-3 text-xs text-[var(--text-secondary)] space-y-1">
+        <p className="font-semibold text-[var(--text-primary)]">Situação operacional</p>
+        <p>
+          Credenciais:{' '}
+          {config?.clientIdConfigured && config?.hasClientSecret && config?.hasCertificate
+            ? 'cadastradas'
+            : 'incompletas'}
+        </p>
+        <p>Conta financeira: {config?.financialAccountId ? 'vinculada' : 'não vinculada'}</p>
+        <p>Boleto convencional: {config?.boletoIntent ? 'interesse marcado' : 'não marcado'}</p>
+        <p>Bolepix: {config?.bolepixIntent ? 'interesse marcado' : 'não marcado'}</p>
+        <p>Chave Pix EVP: {pixConfigured ? 'configurada' : 'ausente'}</p>
+        <p>Emissão: {config?.emissionEnabled ? 'autorizada' : 'bloqueada'}</p>
+        <p>Conciliação (flag): {config?.settlementEnabled ? 'autorizada' : 'bloqueada'}</p>
+        <p>Modo comercial compilado: {config?.commercialMode ? 'ligado' : 'desligado'}</p>
       </div>
 
       <div className="rounded-lg border border-[var(--border-color)] p-3 text-xs text-[var(--text-secondary)] space-y-1">
@@ -398,7 +418,16 @@ export function C6BankConfigPanel({ readOnlyDemo = false }: { readOnlyDemo?: boo
         <p>Última recebida: {config?.webhook?.lastReceivedAt || 'Nenhuma'}</p>
         <p>Última processada: {config?.webhook?.lastProcessedAt || 'Nenhuma'}</p>
         <p>Último erro: {config?.webhook?.lastError || 'Nenhum'}</p>
-        <p>Conciliação automática desligada</p>
+        <p>
+          Conciliação periódica:{' '}
+          {config?.webhook?.automaticReconciliation ||
+            (config?.sweep?.enabled ? 'Allowlist periódica' : 'Desligada')}
+        </p>
+        <p>Última consulta automática: {config?.sweep?.lastFinishedAt || 'Nenhuma'}</p>
+        <p>
+          Último pagamento conciliado (cash):{' '}
+          {config?.sweep?.lastCashMovementId || 'Nenhum nesta rotina'}
+        </p>
         <div className="mt-2 flex flex-wrap gap-2">
           <button
             type="button"

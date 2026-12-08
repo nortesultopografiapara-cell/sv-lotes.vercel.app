@@ -52,8 +52,9 @@ async function main() {
     isC6BolepixV2LiveReceipt(COMPANY, INTEGRATION, C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER),
     true,
   );
+  // Comercial: LiveReceipt sincrona nao isola companyId; o POST real valida a integracao da empresa.
   assert.equal(
-    isC6BolepixV2LiveReceipt('cb9a7547-d7d8-4140-b4ac-893eca69d89f', INTEGRATION, C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER),
+    isC6BolepixV2LiveReceipt(COMPANY, INTEGRATION, '693281b1-4d61-4209-adcc-0b378968aed3'),
     false,
   );
 

@@ -154,10 +154,16 @@ export async function readC6WebhookPanel(
   );
   const failed = rows.find((event) => String(event.processing_status) === 'FAILED');
   const confirmed = readC6WebhookBankConfirmation(row.metadata);
+  const { C6_BOLEPIX_V2_ALLOWLIST_SWEEP_ENABLED } = await import(
+    '@/lib/banking/c6/c6BolepixV2OpenApi'
+  );
   return {
     ...empty,
     registeredAtBank: confirmed,
     registrationLabel: c6WebhookRegistrationLabel(confirmed),
+    automaticReconciliation: C6_BOLEPIX_V2_ALLOWLIST_SWEEP_ENABLED
+      ? 'Allowlist periódica'
+      : 'Desligada',
     receiptPath: token ? c6WebhookReceiptPath(token) : null,
     lastReceivedAt: latest?.created_at ? String(latest.created_at) : null,
     lastProcessedAt: processed?.processed_at ? String(processed.processed_at) : null,

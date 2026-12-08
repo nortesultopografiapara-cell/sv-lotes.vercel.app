@@ -12,7 +12,7 @@ function assert(cond: boolean, msg: string) {
   if (!cond) throw new Error(msg);
 }
 
-assert(C6_BOLEPIX_V2_COMMERCIAL_MODE === false, 'modo comercial permanece desligado');
+assert(C6_BOLEPIX_V2_COMMERCIAL_MODE === true, 'modo comercial compilado ligado');
 
 const admin = {
   from(table: string) {
@@ -113,13 +113,10 @@ const admin = {
 async function main() {
   const readiness = await assessC6CompanyCommercialReadiness(admin as never, 'co-1');
   assert(readiness.integrationId === 'int-1', 'integração identificada');
-  assert(readiness.commercialModeCompiled === false, 'commercial mode off');
+  assert(readiness.commercialModeCompiled === true, 'commercial mode on');
   assert(readiness.readyForIndividualActivationGate === false, 'não libera sem emissão/pix');
   assert(readiness.blockers.length > 0, 'blockers listados');
-  assert(
-    readiness.notes.some((n) => /COMMERCIAL_MODE=true/.test(n)),
-    'nota explica o único publish necessário para modo multiempresa',
-  );
+  assert(!readiness.notes.some((n) => /COMMERCIAL_MODE=true/.test(n)), 'com modo comercial ligado a nota de publish único nao aparece');
 
   const src = fs.readFileSync(
     path.join(process.cwd(), 'lib/banking/c6/c6CommercialActivation.ts'),
@@ -135,3 +132,5 @@ main().catch((error) => {
   console.error(error);
   process.exit(1);
 });
+
+
