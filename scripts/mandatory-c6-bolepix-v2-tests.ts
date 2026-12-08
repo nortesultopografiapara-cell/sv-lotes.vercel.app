@@ -552,6 +552,14 @@ async function main() {
   );
   assert(persist.normalizeC6BolepixOfficialStatus(null) == null, 'consulta sem status não fabrica PAID');
   assert(persist.normalizeC6BolepixOfficialStatus('PAID') === 'PAID', 'status oficial do banco é preservado');
+  const persistSrc = fs.readFileSync(path.join(process.cwd(), 'lib/banking/c6/c6BolepixV2Persist.ts'), 'utf8');
+  assert(
+    persistSrc.includes('não apaga evidência oficial já gravada') &&
+      persistSrc.includes('pix_copy_paste: payload.pix_copy_paste || prev.pix_copy_paste') &&
+      persistSrc.includes('digitable_line: payload.digitable_line || prev.digitable_line') &&
+      persistSrc.includes('barcode: base.barcode || existing.data.barcode'),
+    'consulta GET não sobrescreve Pix/linha/código oficiais com vazio',
+  );
   const list = await import('../lib/banking/c6/c6BolepixV2List');
   const picked = list.pickC6BolepixV2ListedItem(
     {

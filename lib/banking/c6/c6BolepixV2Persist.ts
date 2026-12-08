@@ -108,9 +108,28 @@ export async function upsertC6BolepixOfficialRecord(
   };
 
   if (existing.data?.id) {
+    // Consulta GET pode omitir Pix/linha; não apaga evidência oficial já gravada.
+    const previous = await admin
+      .from('c6_bolepix_official')
+      .select('digitable_line, bar_code, our_number, pix_copy_paste, pix_qr_image, pix_mime_type, pix_reference, pdf_sha256')
+      .eq('id', existing.data.id)
+      .eq('company_id', input.companyId)
+      .maybeSingle();
+    const prev = (previous.data || {}) as Record<string, unknown>;
+    const mergedPayload = {
+      ...payload,
+      digitable_line: payload.digitable_line || prev.digitable_line || null,
+      bar_code: payload.bar_code || prev.bar_code || null,
+      our_number: payload.our_number || prev.our_number || null,
+      pix_copy_paste: payload.pix_copy_paste || prev.pix_copy_paste || null,
+      pix_qr_image: payload.pix_qr_image || prev.pix_qr_image || null,
+      pix_mime_type: payload.pix_mime_type || prev.pix_mime_type || null,
+      pix_reference: payload.pix_reference || prev.pix_reference || null,
+      pdf_sha256: payload.pdf_sha256 || prev.pdf_sha256 || null,
+    };
     await admin
       .from('c6_bolepix_official')
-      .update(payload)
+      .update(mergedPayload)
       .eq('id', existing.data.id)
       .eq('company_id', input.companyId);
   } else {
@@ -193,9 +212,17 @@ export async function upsertC6BolepixBankCharge(
     if (currentExternal && currentExternal !== official.c6Id) {
       throw new Error('Cobrança C6 já registrada com outro identificador.');
     }
+    const mergedBase = {
+      ...base,
+      barcode: base.barcode || existing.data.barcode || null,
+      digitable_line: base.digitable_line || existing.data.digitable_line || null,
+      our_number: base.our_number || existing.data.our_number || null,
+      pix_copy_paste: base.pix_copy_paste || existing.data.pix_copy_paste || null,
+      pdf_url: base.pdf_url || existing.data.pdf_url || null,
+    };
     const { data, error } = await admin
       .from('bank_charges')
-      .update(base)
+      .update(mergedBase)
       .eq('id', existing.data.id)
       .eq('company_id', input.companyId)
       .select('*')
