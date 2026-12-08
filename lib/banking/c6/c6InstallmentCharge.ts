@@ -90,6 +90,8 @@ export type C6InstallmentChargeOptions = {
   now?: Date;
   /** Operador da sessão — usado só para gravar tentativa inédita na allowlist de homologação. */
   authorizedByUserId?: string;
+  /** false = consulta bancária sem settleC6PaidSlip (auditoria / purpose=status). */
+  settle?: boolean;
 };
 
 function clean(value: unknown): string {
@@ -1205,11 +1207,56 @@ export async function queryC6InstallmentBoleto(
   );
   const slip = readOfficialC6BankSlip(result.evidence.responseBody);
   if (!slip) throw new Error('Consulta C6 sem o contrato oficial do boleto.');
+  const allowSettle = options?.settle !== false;
   const settlement =
-    String(slip.status || '').toUpperCase() === 'PAID'
+    allowSettle && String(slip.status || '').toUpperCase() === 'PAID'
       ? await settleC6PaidSlip(admin, { companyId, charge, slip })
       : null;
   return { slip, settlement };
+}
+
+export type C6InstallmentPdfResult = {
+  ok: boolean;
+  httpStatus: number | null;
+  bytes: Buffer | null;
+  contentType: string | null;
+  externalReference: string | null;
+  bankCode: string | null;
+  bankMessage: string | null;
+  bodyPreview: string | null;
+  looksLikePdf: boolean;
+  api: 'v1' | 'v2';
+};
+
+function sanitizePdfErrorBody(raw: string | null | undefined): {
+  bankCode: string | null;
+  bankMessage: string | null;
+  bodyPreview: string | null;
+} {
+  const text = String(raw || '').trim();
+  if (!text || text.startsWith('%PDF')) {
+    return { bankCode: null, bankMessage: null, bodyPreview: null };
+  }
+  let bankCode: string | null = null;
+  let bankMessage: string | null = null;
+  try {
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+    bankCode =
+      parsed.code != null
+        ? String(parsed.code).slice(0, 200)
+        : parsed.title != null
+          ? String(parsed.title).slice(0, 200)
+          : null;
+    bankMessage =
+      parsed.message != null
+        ? String(parsed.message).slice(0, 500)
+        : parsed.detail != null
+          ? String(parsed.detail).slice(0, 500)
+          : null;
+  } catch {
+    bankMessage = text.slice(0, 500);
+  }
+  return { bankCode, bankMessage, bodyPreview: text.slice(0, 500) };
 }
 
 export async function fetchC6InstallmentPdf(
@@ -1217,10 +1264,10 @@ export async function fetchC6InstallmentPdf(
   companyId: string,
   installmentId: string,
   options?: C6InstallmentChargeOptions,
-): Promise<{ ok: boolean; httpStatus: number | null; bytes: Buffer | null }> {
-  const charge = await existingCharge(admin, companyId, installmentId);
-  const bankSlipId = clean(charge?.external_id);
-  if (!charge || !bankSlipId || clean(charge.company_id) !== companyId) {
+): Promise<C6InstallmentPdfResult> {
+  // Cobrança V2 (reserva/attempt) sempre consulta PDF pela referência externa — nunca mascarar como V1.
+  const bolepix = await loadBolepixV2Reference(admin, companyId, installmentId);
+  if (bolepix) {
     const owned = await consultOwnedBolepix(
       admin,
       companyId,
@@ -1229,14 +1276,31 @@ export async function fetchC6InstallmentPdf(
       true,
       'Parcela sem boleto C6 desta empresa.',
     );
-    return {
-      ok: owned.result.ok && Boolean(owned.result.pdfBody?.startsWith('%PDF')),
-      httpStatus: owned.result.httpStatus,
-      bytes:
-        owned.result.ok && owned.result.pdfBody?.startsWith('%PDF')
-          ? Buffer.from(owned.result.pdfBody, 'latin1')
-          : null,
+    const raw = owned.result as typeof owned.result & {
+      contentType?: string | null;
+      bodyText?: string | null;
     };
+    const looksLikePdf = Boolean(owned.result.pdfBody?.startsWith('%PDF'));
+    const ok = owned.result.ok && looksLikePdf;
+    const err = sanitizePdfErrorBody(raw.bodyText);
+    return {
+      ok,
+      httpStatus: owned.result.httpStatus,
+      bytes: ok && owned.result.pdfBody ? Buffer.from(owned.result.pdfBody, 'latin1') : null,
+      contentType: raw.contentType || null,
+      externalReference: bolepix.reference,
+      bankCode: err.bankCode,
+      bankMessage: err.bankMessage,
+      bodyPreview: err.bodyPreview,
+      looksLikePdf,
+      api: 'v2',
+    };
+  }
+
+  const charge = await existingCharge(admin, companyId, installmentId);
+  const bankSlipId = clean(charge?.external_id);
+  if (!charge || !bankSlipId || clean(charge.company_id) !== companyId) {
+    throw new Error('Parcela sem boleto C6 desta empresa.');
   }
   const emissionActivated = simulated(options) || (await isC6EmissionActivated(admin, companyId));
   if (!emissionActivated) {
@@ -1264,9 +1328,27 @@ export async function fetchC6InstallmentPdf(
       emissionActivated,
     },
   );
+  const looksLikePdf = Boolean(result.pdfBuffer?.length);
+  const ok = result.ok && looksLikePdf;
+  const evidenceBody =
+    !ok && result.evidence?.responseBody != null
+      ? typeof result.evidence.responseBody === 'string'
+        ? result.evidence.responseBody
+        : JSON.stringify(result.evidence.responseBody)
+      : null;
+  const err = sanitizePdfErrorBody(evidenceBody);
   return {
-    ok: result.ok && Boolean(result.pdfBuffer?.length),
+    ok,
     httpStatus: result.httpStatus,
-    bytes: result.ok ? result.pdfBuffer || null : null,
+    bytes: ok ? result.pdfBuffer || null : null,
+    contentType: ok
+      ? 'application/pdf'
+      : result.evidence?.responseContentType || null,
+    externalReference: null,
+    bankCode: err.bankCode,
+    bankMessage: ok ? null : err.bankMessage || result.evidence?.message || 'PDF V1 indisponível ou inválido.',
+    bodyPreview: err.bodyPreview,
+    looksLikePdf,
+    api: 'v1',
   };
 }

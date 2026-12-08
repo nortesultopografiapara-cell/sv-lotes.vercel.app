@@ -1,5 +1,6 @@
 /**
- * Homologação Opção A — boleto V2 sem Pix (simulado).
+ * Homologação Bolepix V2 — modalidade BOLEPIX_PIX (simulado).
+ * Mantém cobertura do corpo BANK_SLIP_ONLY (histórico) e do corpo com EVP.
  * npx tsx scripts/mandatory-c6-homolog-bank-slip-only-tests.ts
  */
 import assert from 'node:assert/strict';
@@ -31,8 +32,9 @@ const payer = {
 };
 
 async function main() {
-  assert.equal(C6_BOLEPIX_V2_HOMOLOG_MODALITY, 'BANK_SLIP_ONLY');
-  assert.equal(isC6BolepixV2HomologBankSlipOnly(), true);
+  assert.equal(C6_BOLEPIX_V2_HOMOLOG_MODALITY, 'BOLEPIX_PIX');
+  assert.equal(isC6BolepixV2HomologBankSlipOnly(), false);
+  assert.equal(C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER, '567dd13c-7b2a-4067-a238-8b08181c5752');
   assert.equal(C6_BOLEPIX_V2_URL.PRODUCTION, 'https://baas-api.c6bank.info/v2/bank_slips');
   assert.equal(c6BolepixV2Endpoint('PRODUCTION'), C6_BOLEPIX_V2_URL.PRODUCTION);
 
@@ -72,21 +74,40 @@ async function main() {
   assert.equal(withoutPix.amount, 10);
   assert.equal((withoutPix.payer as { email?: string }).email, 'severino@nortesultopografia.com.br');
 
+  assert.throws(
+    () =>
+      buildC6BolepixV2EmissionBody(
+        {
+          environment: 'PRODUCTION',
+          externalReferenceId: 'A1B2C3D4E5F6G7H8I9J0K1L2M3',
+          amount: 5,
+          dueDate: '2026-12-15',
+          description: 'Bolepix sem EVP',
+          payer,
+        },
+        NOW,
+      ),
+    /chave Pix|EVP/i,
+    'Bolepix sem EVP não cai para boleto sem Pix',
+  );
+
   const withPix = buildC6BolepixV2EmissionBody(
     {
       environment: 'PRODUCTION',
       externalReferenceId: 'A1B2C3D4E5F6G7H8I9J0K1L2M3',
-      amount: 10,
-      dueDate: '2026-12-18',
+      amount: 5,
+      dueDate: '2026-12-15',
       description: 'Homologacao com Pix',
       payer,
       pixKey: '123e4567-e89b-12d3-a456-426614174000',
     },
     NOW,
   );
-  const pixPayment = withPix.payment_method as { pix?: { type: string }; bank_slip: { billing_scheme: string } };
+  const pixPayment = withPix.payment_method as { pix?: { type: string; key: string }; bank_slip: { billing_scheme: string } };
   assert.equal(pixPayment.pix?.type, 'EVP');
+  assert.equal(pixPayment.pix?.key, '123e4567-e89b-12d3-a456-426614174000');
   assert.equal(pixPayment.bank_slip.billing_scheme, '15');
+  assert.equal(withPix.amount, 5);
 
   const plan = planC6BolepixV2Request({
     companyId: COMPANY,

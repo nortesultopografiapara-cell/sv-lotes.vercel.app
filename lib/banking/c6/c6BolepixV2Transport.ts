@@ -366,9 +366,11 @@ function fromPdfResponse(
   status: number,
   bodyText: string,
   contentType: string | null,
-): C6BolepixV2CallResult {
+): C6BolepixV2CallResult & { bodyText: string | null; contentType: string | null; traceId: string | null } {
   const type = String(contentType || '').toLowerCase();
   const official = status === 200 && type.includes('application/pdf') && bodyText.startsWith('%PDF');
+  const safeType = String(contentType || '').slice(0, 80);
+  const errorBody = !official && !type.includes('application/pdf') ? String(bodyText || '').slice(0, 2000) : null;
   return {
     ok: official,
     httpStatus: status,
@@ -377,6 +379,9 @@ function fromPdfResponse(
     pdfBytes: official ? bodyText.length : null,
     pdfBody: official ? bodyText : null,
     responseBody: null,
+    bodyText: errorBody,
+    contentType: safeType || null,
+    traceId: null,
     specVersion: C6_BOLEPIX_V2_SPEC_VERSION,
   };
 }
@@ -449,7 +454,7 @@ export async function readC6BolepixV2Charge(params: {
         }
       })();
   return params.pdf
-    ? fromPdfResponse(response.status, response.bodyText, response.contentType)
+    ? fromPdfResponse(response.status, response.bodyText, response.contentType || null)
     : fromGetResponse(
         response.status,
         response.bodyText,

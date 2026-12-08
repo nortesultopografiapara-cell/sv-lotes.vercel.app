@@ -20,8 +20,11 @@ export const C6_BOLEPIX_V2_URL = {
 export const C6_BOLEPIX_V2_HOMOLOG_MODALITIES = ['BANK_SLIP_ONLY', 'BOLEPIX_PIX'] as const;
 export type C6BolepixV2HomologModality = (typeof C6_BOLEPIX_V2_HOMOLOG_MODALITIES)[number];
 
-/** Etapa atual autorizada: boleto V2 sem Pix (Opção A). */
-export const C6_BOLEPIX_V2_HOMOLOG_MODALITY: C6BolepixV2HomologModality = 'BANK_SLIP_ONLY';
+/**
+ * Etapa atual autorizada: Bolepix V2 com Pix (EVP).
+ * Sem fallback automático para BANK_SLIP_ONLY.
+ */
+export const C6_BOLEPIX_V2_HOMOLOG_MODALITY: C6BolepixV2HomologModality = 'BOLEPIX_PIX';
 
 export function isC6BolepixV2HomologBankSlipOnly(): boolean {
   return C6_BOLEPIX_V2_HOMOLOG_MODALITY === 'BANK_SLIP_ONLY';
@@ -92,12 +95,13 @@ export const C6_BOLEPIX_V2_ARCHIVED_RECEIPTS: readonly {
 ];
 
 /**
- * Recebível oficial de homologação C6 (Opção A / BANK_SLIP_ONLY).
- * Venda teste: Mundo Novo QD05 LT93 · Severino · R$ 10,00 · venc. 13/12/2026 · Conta C6.
- * Sale `12199354-e71d-43b3-aa65-80aabfed21ae` · contrato 000000016/2026.
+ * Recebível oficial de homologação C6 (BOLEPIX_PIX).
+ * Venda teste: Mundo Novo QD05 LT92 · Severino · R$ 5,00 · venc. 15/12/2026 · Conta C6.
+ * Sale `3ba5809c-0080-41c4-8229-cc7193faf855` · contrato 000000017/2026.
+ * O receipt BANK_SLIP_ONLY anterior (`5b3c6f69-…` / 016) permanece fora da allowlist.
  */
 export const C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER =
-  '5b3c6f69-db38-4d97-95b4-fecf102a2036' as const;
+  '567dd13c-7b2a-4067-a238-8b08181c5752' as const;
 
 /**
  * Allowlist exclusiva do recebível de homologação.

@@ -685,9 +685,17 @@ async function main() {
   assert(openApi.C6_BOLEPIX_V2_RELEASED_INTEGRATIONS.length === 1, 'uma integração está nomeada');
   assert(openApi.C6_BOLEPIX_V2_RELEASED_RECEIPTS.length === 1, 'uma parcela de homologação está nomeada');
   assert(openApi.C6_BOLEPIX_V2_ARCHIVED_RECEIPTS.length === 1, 'a parcela antiga permanece arquivada');
-  assert(openApi.C6_BOLEPIX_V2_HOMOLOG_MODALITY === 'BANK_SLIP_ONLY', 'modalidade atual é boleto sem Pix');
+  assert(openApi.C6_BOLEPIX_V2_HOMOLOG_MODALITY === 'BOLEPIX_PIX', 'modalidade atual é Bolepix com Pix');
   assert(openApi.C6_BOLEPIX_V2_RELEASED_RECEIPTS[0].receiptId === openApi.C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER, 'allowlist aponta ao recebível de homologação');
-assert(openApi.C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER === '5b3c6f69-db38-4d97-95b4-fecf102a2036', 'UUID real Mundo Novo LT93');
+  assert(openApi.C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER === '567dd13c-7b2a-4067-a238-8b08181c5752', 'UUID real Mundo Novo LT92 Bolepix');
+  assert(
+    !openApi.isC6BolepixV2LiveReceipt(
+      'f26f2331-1885-4ac6-8d0e-4131cc8a8014',
+      'b5cc1de3-172b-4926-a528-36cebc14db51',
+      '5b3c6f69-db38-4d97-95b4-fecf102a2036',
+    ),
+    'receipt BANK_SLIP_ONLY anterior fora da allowlist',
+  );
   assert(openApi.isC6BolepixV2ArchivedReceipt('f26f2331-1885-4ac6-8d0e-4131cc8a8014', '693281b1-4d61-4209-adcc-0b378968aed3'), 'recibo antigo arquivado');
   assert(openApi.isC6BolepixV2BlockedReference('979ED9478CCAFCE5B66C4B3FAD'), 'ref recusada bloqueada');
   const released = openApi.C6_BOLEPIX_V2_RELEASED_RECEIPTS[0];
@@ -816,6 +824,25 @@ assert(openApi.C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER === '5b3c6f69-db38-4d97
     fetchFn: async () => ({ status: 200, bodyText: '<html></html>', contentType: 'text/html' }),
   });
   assert(!htmlPdf.ok && htmlPdf.pdfBody == null, 'arquivo que não é PDF oficial é recusado');
+  assert(htmlPdf.httpStatus === 200 && htmlPdf.contentType?.includes('text/html'), 'falha de PDF preserva HTTP e Content-Type');
+  assert(String(htmlPdf.bodyText || '').includes('<html'), 'falha de PDF preserva o corpo sanitizado do banco');
+
+  const jsonPdfFail = await executeC6BolepixV2Pdf({
+    environment: 'PRODUCTION',
+    externalReferenceId: REFERENCE,
+    allowSimulatedHttp: true,
+    fetchFn: async () => ({
+      status: 404,
+      bodyText: JSON.stringify({ code: 'NOT_FOUND', message: 'PDF ainda não disponível' }),
+      contentType: 'application/json',
+    }),
+  });
+  assert(
+    !jsonPdfFail.ok &&
+      jsonPdfFail.httpStatus === 404 &&
+      String(jsonPdfFail.bodyText || '').includes('NOT_FOUND'),
+    '404 JSON do PDF não é mascarado',
+  );
 
   const transport = await import('../lib/banking/c6/c6BolepixV2Transport');
   const officialBody = (await import('../lib/banking/c6/c6BolepixV2Validation')).buildC6BolepixV2CreateBody(
@@ -1495,14 +1522,16 @@ async function proveAuthorizedReceiptReachesTransport() {
   };
   assert(calls[0].method === 'POST' && calls[0].url === 'https://baas-api.c6bank.info/v2/bank_slips', 'o transporte usa POST /v2/bank_slips');
   assert(!calls[0].url.includes('/v1/'), 'o transporte não usa a API v1');
+  const pix = sent.payment_method.pix as { type?: string; key?: string } | undefined;
   assert(
     sent.amount === 10 &&
       sent.due_date === '2026-11-26' &&
       sent.payment_method.bank_slip.billing_scheme === '15' &&
-      sent.payment_method.pix == null,
-    'Opção A: payload sem Pix, com valor, vencimento e carteira 15',
+      pix?.type === 'EVP' &&
+      pix?.key === evp,
+    'Bolepix: payload com Pix EVP, valor, vencimento e carteira 15',
   );
-  assert(!JSON.stringify(sent).includes(evp), 'a EVP cadastrada não entra no boleto sem Pix');
+  assert(JSON.stringify(calls[0].body).includes(evp), 'o POST oficial leva a EVP');
   assert(ready.tables.finance_receipts[0].amount === 10, 'a parcela não é alterada');
   const again = await emitC6InstallmentBoleto(ready.admin as never, companyId, receiptId, {
     now,
@@ -1758,7 +1787,11 @@ async function proveSituationConsult() {
   const panel = fs.readFileSync(path.join(process.cwd(), 'components/sales/SaleChargesPanel.tsx'), 'utf8');
   const page = fs.readFileSync(path.join(process.cwd(), 'components/charges/ChargesPageClient.tsx'), 'utf8');
   const actions = fs.readFileSync(path.join(process.cwd(), 'components/charges/ChargeInstallmentActions.tsx'), 'utf8');
-  assert(route.includes("purpose') === 'situation'") && route.includes('consultC6BolepixSituation'), 'a rota existente faz a consulta de situação');
+  assert(route.includes("purpose === 'situation'") && route.includes('consultC6BolepixSituation'), 'a rota existente faz a consulta de situação');
+  assert(route.includes("purpose !== 'status'") && route.includes('settle'), 'purpose=status consulta sem baixa financeira');
+  const pdfRoute = fs.readFileSync(path.join(process.cwd(), 'app/api/banking/c6/charges/pdf/route.ts'), 'utf8');
+  assert(pdfRoute.includes('bankHttpStatus') && pdfRoute.includes('diagnostic'), 'a rota de PDF expõe o diagnóstico do banco');
+  assert(!pdfRoute.includes('status: 404') || pdfRoute.includes('bankHttpStatus'), 'a rota de PDF não mascara o erro do banco como 404 genérico');
   assert(panel.includes('purpose=situation') && page.includes('purpose=situation'), 'mapa e cobranças chamam a consulta no servidor');
   assert(actions.includes('Consultar situação no C6'), 'o botão de consulta aparece na parcela');
 }

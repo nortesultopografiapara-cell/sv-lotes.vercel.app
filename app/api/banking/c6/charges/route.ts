@@ -61,11 +61,16 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'installmentId obrigatório.' }, { status: 400 });
   }
   try {
-    if (url.searchParams.get('purpose') === 'situation') {
+    const purpose = url.searchParams.get('purpose')?.trim() || '';
+    if (purpose === 'situation') {
       const result = await consultC6BolepixSituation(auth.admin, auth.tenantId, installmentId);
       return NextResponse.json(result);
     }
-    const result = await queryC6InstallmentBoleto(auth.admin, auth.tenantId, installmentId);
+    // status = consulta bancária sem baixa financeira (necessário para V1 PAID / auditoria).
+    const settle = purpose !== 'status';
+    const result = await queryC6InstallmentBoleto(auth.admin, auth.tenantId, installmentId, {
+      settle,
+    });
     return NextResponse.json(result);
   } catch (error) {
     if (error instanceof C6EmissionNotHomologatedError) return denied();

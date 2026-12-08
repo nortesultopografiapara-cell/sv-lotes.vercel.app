@@ -52,6 +52,10 @@ export type C6BolepixV2CallResult = {
   pdfBytes: number | null;
   pdfBody: string | null;
   responseBody: unknown;
+  /** Presente em falhas de PDF (não inclui binário). */
+  contentType?: string | null;
+  bodyText?: string | null;
+  traceId?: string | null;
   specVersion: typeof C6_BOLEPIX_V2_SPEC_VERSION;
 };
 
@@ -220,6 +224,10 @@ export async function executeC6BolepixV2Pdf(params: {
     response.status === 200 &&
     contentType.includes('application/pdf') &&
     response.bodyText.startsWith('%PDF');
+  const errorBody =
+    !pdf && !contentType.includes('application/pdf')
+      ? String(response.bodyText || '').slice(0, 2000)
+      : null;
   return {
     ok: pdf,
     httpStatus: response.status,
@@ -228,6 +236,9 @@ export async function executeC6BolepixV2Pdf(params: {
     pdfBytes: pdf ? response.bodyText.length : null,
     pdfBody: pdf ? response.bodyText : null,
     responseBody: null,
+    contentType: response.contentType || null,
+    bodyText: errorBody,
+    traceId: response.traceId || null,
     specVersion: C6_BOLEPIX_V2_SPEC_VERSION,
   };
 }

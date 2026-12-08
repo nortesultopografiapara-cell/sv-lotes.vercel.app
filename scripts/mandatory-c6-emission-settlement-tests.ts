@@ -354,6 +354,36 @@ async function main() {
   assert(consulted.slip?.status === 'PAID' && consulted.settlement?.paid === true, 'consulta paga baixa a parcela');
   assert(paid.tables.finance_receipts[0].status === 'pago', 'a parcela fica paga');
   assert(paid.tables.cash_movements.length === 1, 'há uma movimentação');
+
+  const readOnly = memory({});
+  readOnly.tables.bank_charges.push({
+    id: 'charge-ro',
+    company_id: COMPANY_A,
+    integration_id: 'int-1',
+    finance_receipt_id: INSTALLMENT,
+    provider: 'C6',
+    external_id: 'slip-1',
+    amount: 10.5,
+    due_date: '2026-12-20',
+    status: 'REGISTERED',
+    digitable_line: LINE,
+    barcode: '33690000000000000000000000000000000000000000',
+  });
+  const audited = await queryC6InstallmentBoleto(readOnly.admin as never, COMPANY_A, INSTALLMENT, {
+    allowSimulatedHttp: true,
+    settle: false,
+    fetchFn: boletoFetch('paid', { n: 0, body: '' }) as never,
+    authFetchFn: authFetch() as never,
+    credentials: creds,
+  });
+  assert(
+    audited.slip?.status === 'PAID' &&
+      audited.settlement == null &&
+      readOnly.tables.finance_receipts[0].status === 'pendente' &&
+      readOnly.tables.cash_movements.length === 0,
+    'settle:false consulta PAID sem baixa financeira',
+  );
+
   const again = await queryC6InstallmentBoleto(paid.admin as never, COMPANY_A, INSTALLMENT, {
     allowSimulatedHttp: true,
     fetchFn: boletoFetch('paid', { n: 0, body: '' }) as never,
