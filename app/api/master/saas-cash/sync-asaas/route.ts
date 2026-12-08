@@ -6,6 +6,10 @@ import {
   loadSaasCashView,
   syncAsaasCashMovements,
 } from '@/lib/saasCashMovements';
+import {
+  formatApiErrorLogPayload,
+  formatApiErrorMessage,
+} from '@/lib/formatApiErrorMessage';
 
 export const runtime = 'nodejs';
 export const maxDuration = 300;
@@ -13,14 +17,20 @@ export const maxDuration = 300;
 export async function POST(request: Request) {
   const { client: supabaseAdmin, error: configError } = createServiceSupabase();
   if (!supabaseAdmin) {
-    return NextResponse.json({ error: configError }, { status: 500 });
+    return NextResponse.json(
+      { error: formatApiErrorMessage(configError, 'Service role não configurada.') },
+      { status: 500 },
+    );
   }
 
   try {
     const body = await request.json();
     const auth = await assertSuperAdmin(supabaseAdmin, body.userId);
     if (!auth.ok) {
-      return NextResponse.json({ error: auth.error }, { status: 403 });
+      return NextResponse.json(
+        { error: formatApiErrorMessage(auth.error, 'Permissão negada.') },
+        { status: 403 },
+      );
     }
 
     const fromDate = String(body.fromDate || '').split('T')[0];
@@ -71,7 +81,16 @@ export async function POST(request: Request) {
       hiddenByMarco: view.hiddenByMarco,
     });
   } catch (e: unknown) {
-    const message = e instanceof Error ? e.message : 'Erro ao sincronizar Asaas';
+    const message = formatApiErrorMessage(e, 'Erro ao sincronizar Asaas');
+    console.error(
+      '[saas-cash-sync-asaas]',
+      JSON.stringify(
+        formatApiErrorLogPayload(e, {
+          status: 500,
+          route: '/api/master/saas-cash/sync-asaas',
+        }),
+      ),
+    );
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

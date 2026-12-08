@@ -7,6 +7,7 @@ import {
   parseCurrencyBRLNumber,
 } from '@/lib/currencyBrl';
 import { referenceMonthFromDate } from '@/lib/masterSaasPayments';
+import { formatApiErrorMessage } from '@/lib/formatApiErrorMessage';
 
 export type SaasPaymentCompanyOption = {
   id: string;
@@ -113,11 +114,13 @@ export function RegisterSaasPaymentModal({
         }),
       });
       const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error || 'Falha ao registrar pagamento');
+      if (!res.ok) {
+        throw new Error(formatApiErrorMessage(json.error, 'Falha ao registrar pagamento'));
+      }
       onClose();
       await onSuccess?.();
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Erro ao registrar pagamento');
+      alert(formatApiErrorMessage(err, 'Erro ao registrar pagamento'));
     } finally {
       setSaving(false);
     }

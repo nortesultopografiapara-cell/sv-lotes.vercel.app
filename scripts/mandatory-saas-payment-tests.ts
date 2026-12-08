@@ -146,6 +146,15 @@ function testProductionGatewayRules() {
   const api = read('app/api/master/saas-charges/route.ts');
   assert(api.includes('assertSaasPaymentGatewayConfigured'), 'API valida gateway');
   assert(api.includes('503'), 'API retorna 503 sem gateway');
+  assert(api.includes('formatApiErrorMessage'), 'API charges formata erro');
+  assert(api.includes('[saas-charges-post]'), 'API charges log sanitizado');
+
+  const saasFinancePage = read('app/saas-finance/page.tsx');
+  assert(saasFinancePage.includes('formatApiErrorMessage'), 'saas-finance formata erro');
+  assert(!saasFinancePage.includes("String(json.error"), 'saas-finance não usa String(json.error)');
+
+  const paymentModal = read('components/master/RegisterSaasPaymentModal.tsx');
+  assert(paymentModal.includes('formatApiErrorMessage'), 'modal pagamento formata erro');
 
   const origNode = process.env.NODE_ENV;
   const origKey = process.env.ASAAS_API_KEY;
@@ -560,17 +569,25 @@ async function testSaasPixChargeSkipAsyncRules() {
 }
 
 function testSaasChargeDueDateFromModal() {
+  // Data de referência fixa: evita falha calendário quando "hoje" ultrapassa Jul/2026.
+  // Não enfraquece a regra financeira — ainda valida preferência do vencimento solicitado
+  // e o clamp de past-due via resolveAsaasDueDate com today controlado.
+  const referenceToday = '2026-07-01';
   assert(
-    resolveSaasChargeDueDate('2026-07-27', '2026-06-27') === '2026-07-27',
+    resolveSaasChargeDueDate('2026-07-27', '2026-06-27', referenceToday) === '2026-07-27',
     'Jul/2026 vencimento 27/07 prevalece sobre fatura 27/06',
   );
   assert(
-    resolveSaasChargeDueDate(undefined, '2026-06-27') === '2026-06-27',
+    resolveSaasChargeDueDate(undefined, '2026-06-27', referenceToday) === '2026-06-27',
     'sem vencimento solicitado mantém due_date da fatura',
   );
   assert(
-    resolveSaasChargeDueDate('2026-08-15', '2026-07-27') === '2026-08-15',
+    resolveSaasChargeDueDate('2026-08-15', '2026-07-27', referenceToday) === '2026-08-15',
     'competência e vencimento em meses diferentes são preservados',
+  );
+  assert(
+    resolveSaasChargeDueDate('2026-06-15', '2026-06-27', referenceToday) === referenceToday,
+    'vencimento solicitado no passado sobe para a data de referência (regra Asaas)',
   );
 
   const billing = read('lib/saasBilling.ts');

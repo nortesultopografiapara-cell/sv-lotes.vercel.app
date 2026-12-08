@@ -15,6 +15,10 @@ import {
 } from '@/lib/saasPaymentGateway';
 import { SaasBoletoMinimumError } from '@/lib/saasPixValidation';
 import { createMasterApiPerfTracker } from '@/lib/masterApiPerfLog';
+import {
+  formatApiErrorLogPayload,
+  formatApiErrorMessage,
+} from '@/lib/formatApiErrorMessage';
 
 export const runtime = 'nodejs';
 
@@ -24,7 +28,10 @@ export async function GET(request: Request) {
   const { client: supabaseAdmin, error: configError } = createServiceSupabase();
   if (!supabaseAdmin) {
     perf.finish();
-    return NextResponse.json({ error: configError }, { status: 500 });
+    return NextResponse.json(
+      { error: formatApiErrorMessage(configError, 'Service role não configurada.') },
+      { status: 500 },
+    );
   }
 
   const { searchParams } = new URL(request.url);
@@ -57,7 +64,11 @@ export async function GET(request: Request) {
     });
   } catch (e: unknown) {
     perf.finish();
-    const message = e instanceof Error ? e.message : 'Erro ao listar cobranças';
+    const message = formatApiErrorMessage(e, 'Erro ao listar cobranças');
+    console.error(
+      '[saas-charges-get]',
+      JSON.stringify(formatApiErrorLogPayload(e, { status: 500, route: '/api/master/saas-charges' })),
+    );
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
@@ -65,14 +76,20 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const { client: supabaseAdmin, error: configError } = createServiceSupabase();
   if (!supabaseAdmin) {
-    return NextResponse.json({ error: configError }, { status: 500 });
+    return NextResponse.json(
+      { error: formatApiErrorMessage(configError, 'Service role não configurada.') },
+      { status: 500 },
+    );
   }
 
   try {
     const body = await request.json();
     const auth = await assertSuperAdmin(supabaseAdmin, body.userId);
     if (!auth.ok) {
-      return NextResponse.json({ error: auth.error }, { status: 403 });
+      return NextResponse.json(
+        { error: formatApiErrorMessage(auth.error, 'Permissão negada.') },
+        { status: 403 },
+      );
     }
 
     const action = String(body.action || 'generate').trim();
@@ -216,7 +233,11 @@ export async function POST(request: Request) {
         { status: 400 },
       );
     }
-    const message = e instanceof Error ? e.message : 'Erro interno';
+    const message = formatApiErrorMessage(e, 'Erro interno');
+    console.error(
+      '[saas-charges-post]',
+      JSON.stringify(formatApiErrorLogPayload(e, { status: 500, route: '/api/master/saas-charges' })),
+    );
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

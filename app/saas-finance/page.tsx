@@ -65,6 +65,7 @@ import {
 } from '@/lib/saasFinanceSettings';
 import { loadMasterSaasFinanceData } from '@/lib/masterSaasFinanceClientLoad';
 import { fetchJsonWithTimeout } from '@/lib/fetchJsonWithTimeout';
+import { formatApiErrorMessage } from '@/lib/formatApiErrorMessage';
 import {
   buildSaasChargeEmailUrl,
   buildSaasChargeWhatsAppUrl,
@@ -422,11 +423,13 @@ function SaaSFinancePageContent() {
           }),
         });
         const json = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(json.error || 'Falha ao cancelar');
+        if (!res.ok) {
+          throw new Error(formatApiErrorMessage(json.error, 'Falha ao cancelar'));
+        }
         alert('Cobrança cancelada.');
         await loadData();
       } catch (err) {
-        alert(err instanceof Error ? err.message : 'Erro ao cancelar');
+        alert(formatApiErrorMessage(err, 'Erro ao cancelar'));
       }
     },
     [user?.id, loadData],
@@ -446,11 +449,13 @@ function SaaSFinancePageContent() {
           { method: 'DELETE' },
         );
         const json = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(json.error || 'Falha ao excluir cobrança');
+        if (!res.ok) {
+          throw new Error(formatApiErrorMessage(json.error, 'Falha ao excluir cobrança'));
+        }
         alert('Cobrança cancelada excluída com sucesso.');
         await loadData();
       } catch (err) {
-        alert(err instanceof Error ? err.message : 'Erro ao excluir cobrança');
+        alert(formatApiErrorMessage(err, 'Erro ao excluir cobrança'));
       } finally {
         setDeletingChargeId(null);
       }
@@ -517,7 +522,9 @@ function SaaSFinancePageContent() {
           }),
         });
         const json = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(json.error || 'Falha ao sincronizar status');
+        if (!res.ok) {
+          throw new Error(formatApiErrorMessage(json.error, 'Falha ao sincronizar status'));
+        }
         alert(
           json.paid
             ? 'Pagamento confirmado no Asaas e registrado no sistema.'
@@ -525,7 +532,7 @@ function SaaSFinancePageContent() {
         );
         await loadData();
       } catch (err) {
-        alert(err instanceof Error ? err.message : 'Erro ao atualizar status');
+        alert(formatApiErrorMessage(err, 'Erro ao atualizar status'));
       } finally {
         setSyncingChargeId(null);
       }
@@ -637,7 +644,9 @@ function SaaSFinancePageContent() {
           const diag = json.pricingDiagnostic
             ? `\n\nDiagnóstico: ${JSON.stringify(json.pricingDiagnostic)}`
             : '';
-          throw new Error(String(json.error || 'Falha ao gerar cobrança') + diag);
+          throw new Error(
+            formatApiErrorMessage(json.error, 'Falha ao gerar cobrança') + diag,
+          );
         }
         if (json.skipped) {
           setGenerateChargeError(formatChargeSkipAlert(String(json.skipped), json.skipCode));
@@ -652,9 +661,7 @@ function SaaSFinancePageContent() {
         }
         await loadData();
       } catch (err) {
-        setGenerateChargeError(
-          err instanceof Error ? err.message : 'Erro ao gerar cobrança',
-        );
+        setGenerateChargeError(formatApiErrorMessage(err, 'Erro ao gerar cobrança'));
       } finally {
         setGeneratingInvoiceId(null);
       }
@@ -679,7 +686,11 @@ function SaaSFinancePageContent() {
         MASTER_POST_TIMEOUT_MS,
       );
       const json = (res.data || {}) as Record<string, unknown>;
-      if (!res.ok) throw new Error(res.error || String(json.error || 'Falha na geração mensal'));
+      if (!res.ok) {
+        throw new Error(
+          res.error || formatApiErrorMessage(json.error, 'Falha na geração mensal'),
+        );
+      }
       const created = Number(json.created ?? 0);
       const completed = Number(json.completed ?? 0);
       const parts = [
@@ -690,7 +701,7 @@ function SaaSFinancePageContent() {
       if (Array.isArray(json.errors) && json.errors.length > 0) {
         parts.push('', 'Erros por empresa:');
         for (const err of json.errors) {
-          parts.push(`• ${err}`);
+          parts.push(`• ${formatApiErrorMessage(err, 'erro')}`);
         }
       }
       if (Array.isArray(json.skippedDetails) && json.skippedDetails.length > 0) {
@@ -698,7 +709,7 @@ function SaaSFinancePageContent() {
         for (const skip of json.skippedDetails as Array<Record<string, unknown>>) {
           const name = String(skip.company_name || skip.company_id || 'empresa');
           const code = String(skip.code || 'skipped');
-          const reason = String(skip.reason || '');
+          const reason = formatApiErrorMessage(skip.reason, '');
           parts.push(`• ${name}: [${code}] ${reason}`.trim());
         }
       }
@@ -708,7 +719,7 @@ function SaaSFinancePageContent() {
       }
       await loadData();
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Erro na geração mensal');
+      alert(formatApiErrorMessage(err, 'Erro na geração mensal'));
     } finally {
       setGeneratingInvoiceId(null);
     }

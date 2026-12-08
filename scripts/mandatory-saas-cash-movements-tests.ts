@@ -1008,6 +1008,16 @@ function testApiAndSecurity() {
   assert(syncApi.includes('assertSuperAdmin'), 'sync API super admin');
   assert(syncApi.includes('syncAsaasCashMovements'), 'sync handler');
   assert(syncApi.includes('getSaasCashStartAt'), 'sync respeita marco');
+  assert(syncApi.includes('formatApiErrorMessage'), 'sync formata erro estruturado');
+  assert(syncApi.includes('[saas-cash-sync-asaas]'), 'sync log sanitizado');
+
+  const cashPanel = read('components/master/saas/SaasCashPanel.tsx');
+  assert(cashPanel.includes('formatApiErrorMessage'), 'painel caixa formata erro');
+  assert(!cashPanel.includes("String(body.error"), 'painel não usa String(body.error)');
+
+  const fetchHelper = read('lib/fetchJsonWithTimeout.ts');
+  assert(fetchHelper.includes('formatApiErrorMessage'), 'fetchJson usa formatApiErrorMessage');
+  assert(!fetchHelper.includes('String(body.error)'), 'fetchJson não stringify objeto cru');
 
   const syncLib = read('lib/saasCashMovements.ts');
   assert(syncLib.includes('listAsaasFinancialTransactions'), 'sync usa extrato financeiro');

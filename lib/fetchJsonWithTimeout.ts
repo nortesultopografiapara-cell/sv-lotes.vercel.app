@@ -3,6 +3,7 @@
  */
 
 import { formatClientFetchError } from '@/lib/clientFetchError';
+import { formatApiErrorMessage } from '@/lib/formatApiErrorMessage';
 
 export const DEFAULT_FETCH_TIMEOUT_MS = 60_000;
 export const CONTRACTS_FETCH_TIMEOUT_MS = 45_000;
@@ -15,7 +16,7 @@ export type FetchJsonResult<T = unknown> = {
   error: string | null;
 };
 
-type JsonWithError = { error?: unknown };
+type JsonWithError = { error?: unknown; message?: unknown };
 
 export async function fetchWithTimeout(
   input: RequestInfo | URL,
@@ -33,6 +34,19 @@ export async function fetchWithTimeout(
   } finally {
     clearTimeout(timer);
   }
+}
+
+function extractApiErrorMessage(body: JsonWithError | null): string | null {
+  if (!body) return null;
+  if (body.error != null) {
+    const fromError = formatApiErrorMessage(body.error, '');
+    if (fromError) return fromError;
+  }
+  if (body.message != null) {
+    const fromMessage = formatApiErrorMessage(body.message, '');
+    if (fromMessage) return fromMessage;
+  }
+  return null;
 }
 
 export async function fetchJsonWithTimeout<T = unknown>(
@@ -62,10 +76,7 @@ export async function fetchJsonWithTimeout<T = unknown>(
     }
 
     const body = data as JsonWithError | null;
-    const apiError =
-      body?.error != null && String(body.error).trim() !== ''
-        ? String(body.error)
-        : null;
+    const apiError = extractApiErrorMessage(body);
 
     if (parseError) {
       return {
@@ -104,7 +115,7 @@ export async function fetchJsonWithTimeout<T = unknown>(
         error: formatClientFetchError({ timeout: true }),
       };
     }
-    const message = err instanceof Error ? err.message : 'Falha de rede';
+    const message = formatApiErrorMessage(err, 'Falha de rede');
     return {
       ok: false,
       status: 0,

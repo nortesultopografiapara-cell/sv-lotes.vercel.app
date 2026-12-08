@@ -22,6 +22,7 @@ import { formatSaasCashStartAtForInput } from '@/lib/saasFinanceSettings';
 import { loadSaasCashPanelView } from '@/lib/masterSaasFinanceClientLoad';
 import { supabase } from '@/lib/supabase';
 import { fetchJsonWithTimeout } from '@/lib/fetchJsonWithTimeout';
+import { formatApiErrorMessage } from '@/lib/formatApiErrorMessage';
 import { SaasCashHiddenByMarcoAlert, SaasFinanceStartAtBanner, SaasMetricCard } from './SaasPanelUi';
 
 const MASTER_POST_TIMEOUT_MS = 120_000;
@@ -218,7 +219,10 @@ export function SaasCashPanel({ companies = [], showBackLink = false }: Props) {
       );
       const body = (res.data || {}) as Record<string, unknown>;
       if (!res.ok) {
-        throw new Error(res.error || String(body.error || 'Falha ao sincronizar Asaas'));
+        throw new Error(
+          res.error ||
+            formatApiErrorMessage(body.error, 'Falha ao sincronizar Asaas'),
+        );
       }
       setMovements(Array.isArray(body.movements) ? body.movements : []);
       setSummary(
@@ -249,8 +253,7 @@ export function SaasCashPanel({ companies = [], showBackLink = false }: Props) {
       if (hiddenToast) messages.push(hiddenToast);
       setSyncMessage(messages.join(' '));
     } catch (e: unknown) {
-      const message = e instanceof Error ? e.message : 'Erro ao sincronizar Asaas';
-      setError(message);
+      setError(formatApiErrorMessage(e, 'Erro ao sincronizar Asaas'));
     } finally {
       setSyncing(false);
     }
@@ -318,7 +321,10 @@ export function SaasCashPanel({ companies = [], showBackLink = false }: Props) {
       );
       const body = (res.data || {}) as Record<string, unknown>;
       if (!res.ok) {
-        throw new Error(res.error || String(body.error || 'Falha ao definir marco financeiro'));
+        throw new Error(
+          res.error ||
+            formatApiErrorMessage(body.error, 'Falha ao definir marco financeiro'),
+        );
       }
       setCashStartAt(body.cashStartAt ? String(body.cashStartAt) : null);
       setSyncMessage(
@@ -330,7 +336,7 @@ export function SaasCashPanel({ companies = [], showBackLink = false }: Props) {
       setStartAtConfirmText('');
       await loadCash();
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'Erro ao definir marco financeiro');
+      setError(formatApiErrorMessage(e, 'Erro ao definir marco financeiro'));
     } finally {
       setSettingStartAt(false);
     }
@@ -374,7 +380,10 @@ export function SaasCashPanel({ companies = [], showBackLink = false }: Props) {
       );
       const body = (res.data || {}) as Record<string, unknown>;
       if (!res.ok) {
-        throw new Error(res.error || String(body.error || 'Falha ao reprocessar cobranças pagas'));
+        throw new Error(
+          res.error ||
+            formatApiErrorMessage(body.error, 'Falha ao reprocessar cobranças pagas'),
+        );
       }
       setMovements(Array.isArray(body.movements) ? body.movements : []);
       setSummary(
@@ -395,7 +404,7 @@ export function SaasCashPanel({ companies = [], showBackLink = false }: Props) {
         ['Cobranças pagas reprocessadas.', backfillToast, hiddenToast].filter(Boolean).join(' '),
       );
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'Erro ao reprocessar cobranças pagas');
+      setError(formatApiErrorMessage(e, 'Erro ao reprocessar cobranças pagas'));
     } finally {
       setReprocessing(false);
     }
