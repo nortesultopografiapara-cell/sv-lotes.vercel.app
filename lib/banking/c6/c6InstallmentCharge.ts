@@ -23,11 +23,19 @@ import { postC6BolepixV2Charge, readC6BolepixV2Charge, type C6BolepixV2HttpPlan 
 import {
   C6_BOLEPIX_PREPARED_EMISSION_HELD,
   C6_BOLEPIX_PREPARED_HOLD_MESSAGE,
+  isC6BolepixV2ArchivedReceipt,
+  isC6BolepixV2BlockedReference,
+  isC6BolepixV2HomologBankSlipOnly,
   isC6BolepixV2LiveReceipt,
   isC6BolepixV2ReceiptCandidate,
 } from '@/lib/banking/c6/c6BolepixV2OpenApi';
-import { C6BolepixPixKeyRequiredError, c6BolepixV2ReferenceForInstallment } from '@/lib/banking/c6/c6BolepixV2Emission';
 import {
+  buildC6BolepixV2BankSlipOnlyBody,
+  C6BolepixPixKeyRequiredError,
+  c6BolepixV2ReferenceForInstallment,
+} from '@/lib/banking/c6/c6BolepixV2Emission';
+import {
+  c6BolepixV2Endpoint,
   c6BolepixV2MayCallBank,
   c6BolepixV2PayloadFromSealedKey,
   completionForC6BolepixV2,
@@ -433,27 +441,8 @@ export async function emitC6InstallmentBoleto(
   if (receipt.amount !== original.amount || receipt.due_date !== original.dueDate) {
     throw new Error('A emissão C6 alteraria valor ou vencimento da parcela.');
   }
-  const storedKey = await admin
-    .from('c6_bolepix_pix_keys')
-    .select('company_id, integration_id, encrypted_key, key_fingerprint')
-    .eq('company_id', companyId)
-    .eq('integration_id', integration.id)
-    .maybeSingle();
-  if (storedKey.error) {
-    const pixError = String(storedKey.error.message || '');
-    if (!/c6_bolepix_pix_keys|does not exist|schema cache|Could not find the table/i.test(pixError)) {
-      throw new Error('Não foi possível verificar a chave Pix.');
-    }
-  }
-  const sealed = storedKey.data;
-  if (
-    !sealed ||
-    clean(sealed.company_id) !== companyId ||
-    clean(sealed.integration_id) !== clean(integration.id) ||
-    !clean(sealed.encrypted_key) ||
-    !clean(sealed.key_fingerprint)
-  ) {
-    throw new C6BolepixPixKeyRequiredError();
+  if (isC6BolepixV2ArchivedReceipt(companyId, installmentId)) {
+    throw new Error('Esta parcela permanece arquivada. Nenhuma nova emissão C6 é permitida.');
   }
   const street = clean(customer.address);
   const number = clean(customer.address_number);
@@ -461,29 +450,78 @@ export async function emitC6InstallmentBoleto(
   const bolepixReference = preparedAttempt
     ? preparedAttempt.external_reference_id
     : c6BolepixV2ReferenceForInstallment(installmentId);
-  const prepared = c6BolepixV2PayloadFromSealedKey(
-    {
-      companyId,
-      environment,
-      externalReferenceId: bolepixReference,
-      amount,
-      dueDate,
-      description: `Parcela ${clean(receipt.installment_number) || ''}`.trim().slice(0, 100),
-      payer: {
-        name: payer.name,
-        taxId: payer.documentDigits,
-        email: clean(customer.email) || undefined,
-        address: addressLine,
-        neighborhood: clean(customer.neighborhood),
-        city: clean(customer.city),
-        state,
-        zipCode: zip,
+  if (isC6BolepixV2BlockedReference(bolepixReference)) {
+    throw new Error('A referência externa desta tentativa permanece bloqueada.');
+  }
+  const payerInput = {
+    name: payer.name,
+    taxId: payer.documentDigits,
+    email: clean(customer.email) || undefined,
+    address: addressLine,
+    neighborhood: clean(customer.neighborhood),
+    city: clean(customer.city),
+    state,
+    zipCode: zip,
+  };
+  const description = `Parcela ${clean(receipt.installment_number) || ''}`.trim().slice(0, 100);
+  const bankSlipOnly = isC6BolepixV2HomologBankSlipOnly();
+  let prepared: { body: Record<string, unknown>; endpoint: string; pixKey: string | null };
+  if (bankSlipOnly) {
+    // Opção A — sem Pix. Não usa EVP e não é fallback de falha do Bolepix.
+    prepared = {
+      body: buildC6BolepixV2BankSlipOnlyBody(
+        {
+          environment,
+          externalReferenceId: bolepixReference,
+          amount,
+          dueDate,
+          description,
+          payer: payerInput,
+        },
+        options?.now,
+      ),
+      endpoint: c6BolepixV2Endpoint(environment),
+      pixKey: null,
+    };
+  } else {
+    const storedKey = await admin
+      .from('c6_bolepix_pix_keys')
+      .select('company_id, integration_id, encrypted_key, key_fingerprint')
+      .eq('company_id', companyId)
+      .eq('integration_id', integration.id)
+      .maybeSingle();
+    if (storedKey.error) {
+      const pixError = String(storedKey.error.message || '');
+      if (!/c6_bolepix_pix_keys|does not exist|schema cache|Could not find the table/i.test(pixError)) {
+        throw new Error('Não foi possível verificar a chave Pix.');
+      }
+    }
+    const sealed = storedKey.data;
+    if (
+      !sealed ||
+      clean(sealed.company_id) !== companyId ||
+      clean(sealed.integration_id) !== clean(integration.id) ||
+      !clean(sealed.encrypted_key) ||
+      !clean(sealed.key_fingerprint)
+    ) {
+      throw new C6BolepixPixKeyRequiredError();
+    }
+    const withPix = c6BolepixV2PayloadFromSealedKey(
+      {
+        companyId,
+        environment,
+        externalReferenceId: bolepixReference,
+        amount,
+        dueDate,
+        description,
+        payer: payerInput,
+        encryptedKey: clean(sealed.encrypted_key),
+        fingerprint: clean(sealed.key_fingerprint),
       },
-      encryptedKey: clean(sealed.encrypted_key),
-      fingerprint: clean(sealed.key_fingerprint),
-    },
-    options?.now,
-  );
+      options?.now,
+    );
+    prepared = { body: withPix.body, endpoint: withPix.endpoint, pixKey: withPix.pixKey };
+  }
   const activationGranted =
     !live ||
     (isC6BolepixV2LiveReceipt(companyId, clean(integration.id), installmentId) &&
@@ -582,18 +620,9 @@ export async function emitC6InstallmentBoleto(
         externalReferenceId: bolepixReference,
         amount,
         dueDate,
-        description: `Parcela ${clean(receipt.installment_number) || ''}`.trim().slice(0, 100),
-        payer: {
-          name: payer.name,
-          taxId: payer.documentDigits,
-          email: clean(customer.email) || undefined,
-          address: addressLine,
-          neighborhood: clean(customer.neighborhood),
-          city: clean(customer.city),
-          state,
-          zipCode: zip,
-        },
-        pixKey: prepared.pixKey,
+        description,
+        payer: payerInput,
+        ...(bankSlipOnly || !prepared.pixKey ? {} : { pixKey: prepared.pixKey }),
       },
       fetchFn: options?.fetchFn,
       allowSimulatedHttp: options?.allowSimulatedHttp,

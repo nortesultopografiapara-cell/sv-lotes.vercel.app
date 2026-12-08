@@ -7,10 +7,29 @@
 export const C6_BOLEPIX_V2_SPEC_VERSION = '1.2.0' as const;
 export const C6_BOLEPIX_V2_SPEC_FILE = 'docs/c6/bankslip-v2-api.yaml' as const;
 
+/**
+ * Path oficial V2 sem barra final — alinhado ao HTTP 201 Sandbox (`e43c14ce`)
+ * e ao OpenAPI (`/v2/bank_slips`). A forma com `/` permanece rejeitada no assert.
+ */
 export const C6_BOLEPIX_V2_URL = {
-  SANDBOX: 'https://baas-api-sandbox.c6bank.info/v2/bank_slips/',
-  PRODUCTION: 'https://baas-api.c6bank.info/v2/bank_slips/',
+  SANDBOX: 'https://baas-api-sandbox.c6bank.info/v2/bank_slips',
+  PRODUCTION: 'https://baas-api.c6bank.info/v2/bank_slips',
 } as const;
+
+/** Modalidade de homologação. Sem fallback automático entre as duas. */
+export const C6_BOLEPIX_V2_HOMOLOG_MODALITIES = ['BANK_SLIP_ONLY', 'BOLEPIX_PIX'] as const;
+export type C6BolepixV2HomologModality = (typeof C6_BOLEPIX_V2_HOMOLOG_MODALITIES)[number];
+
+/** Etapa atual autorizada: boleto V2 sem Pix (Opção A). */
+export const C6_BOLEPIX_V2_HOMOLOG_MODALITY: C6BolepixV2HomologModality = 'BANK_SLIP_ONLY';
+
+export function isC6BolepixV2HomologBankSlipOnly(): boolean {
+  return C6_BOLEPIX_V2_HOMOLOG_MODALITY === 'BANK_SLIP_ONLY';
+}
+
+export function isC6BolepixV2HomologWithPix(): boolean {
+  return C6_BOLEPIX_V2_HOMOLOG_MODALITY === 'BOLEPIX_PIX';
+}
 
 /** Schema billing_scheme: produção 15, sandbox 21. Carteira impressa 10 não entra aqui. */
 export const C6_BOLEPIX_V2_BILLING_SCHEME = {
@@ -57,9 +76,31 @@ export const C6_BOLEPIX_V2_RELEASED_INTEGRATIONS: readonly {
   },
 ];
 
+/** Parcelas com tentativa antiga — nunca liberar POST de novo. */
+export const C6_BOLEPIX_V2_ARCHIVED_RECEIPTS: readonly {
+  companyId: string;
+  integrationId: string;
+  receiptId: string;
+  reason: string;
+}[] = [
+  {
+    companyId: 'f26f2331-1885-4ac6-8d0e-4131cc8a8014',
+    integrationId: 'b5cc1de3-172b-4926-a528-36cebc14db51',
+    receiptId: '693281b1-4d61-4209-adcc-0b378968aed3',
+    reason: 'HTTP 400 / refs 979ED9… e 20D87A… — hold permanente',
+  },
+];
+
 /**
- * Entrada de R$ 10,00, vencimento 26/11/2026, contrato 000000013/2026.
- * Qualquer outro recibo, inclusive da mesma venda, fica de fora.
+ * Recebível oficial de homologação C6 (Opção A / BANK_SLIP_ONLY).
+ * Venda teste: Mundo Novo QD05 LT93 · Severino · R$ 10,00 · venc. 13/12/2026 · Conta C6.
+ * Sale `12199354-e71d-43b3-aa65-80aabfed21ae` · contrato 000000016/2026.
+ */
+export const C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER =
+  '5b3c6f69-db38-4d97-95b4-fecf102a2036' as const;
+
+/**
+ * Allowlist exclusiva do recebível de homologação.
  */
 export const C6_BOLEPIX_V2_RELEASED_RECEIPTS: readonly {
   companyId: string;
@@ -69,9 +110,27 @@ export const C6_BOLEPIX_V2_RELEASED_RECEIPTS: readonly {
   {
     companyId: 'f26f2331-1885-4ac6-8d0e-4131cc8a8014',
     integrationId: 'b5cc1de3-172b-4926-a528-36cebc14db51',
-    receiptId: '693281b1-4d61-4209-adcc-0b378968aed3',
+    receiptId: C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER,
   },
 ];
+
+export const C6_BOLEPIX_V2_BLOCKED_REFERENCES = [
+  '979ED9478CCAFCE5B66C4B3FAD',
+  '20D87A0A8846E31CB72FF4D9FB',
+] as const;
+
+export function isC6BolepixV2ArchivedReceipt(companyId: string, receiptId: string): boolean {
+  const company = String(companyId || '').trim();
+  const receipt = String(receiptId || '').trim();
+  return C6_BOLEPIX_V2_ARCHIVED_RECEIPTS.some(
+    (item) => item.companyId === company && item.receiptId === receipt,
+  );
+}
+
+export function isC6BolepixV2BlockedReference(reference: string): boolean {
+  const ref = String(reference || '').trim().toUpperCase();
+  return (C6_BOLEPIX_V2_BLOCKED_REFERENCES as readonly string[]).includes(ref);
+}
 
 export function isC6BolepixV2LiveRelease(companyId: string, integrationId: string): boolean {
   const company = String(companyId || '').trim();
@@ -104,6 +163,7 @@ export function isC6BolepixV2LiveReceipt(
   integrationId: string,
   receiptId: string,
 ): boolean {
+  if (isC6BolepixV2ArchivedReceipt(companyId, receiptId)) return false;
   if (!isC6BolepixV2LiveRelease(companyId, integrationId)) return false;
   const receipt = String(receiptId || '').trim();
   return C6_BOLEPIX_V2_RELEASED_RECEIPTS.some(
@@ -136,7 +196,9 @@ export function evaluateC6BolepixV2ControlledEmission(input: {
   testParcelNamed: boolean;
 }): { postAllowed: boolean; missing: string[] } {
   const missing: string[] = [];
-  if (!input.pixConfigured) missing.push('EVP cadastrada');
+  if (!isC6BolepixV2HomologBankSlipOnly() && !input.pixConfigured) {
+    missing.push('EVP cadastrada');
+  }
   if (!input.beneficiaryLinked) missing.push('conta beneficiária');
   if (!input.integrationActive) missing.push('integração ativa');
   if (!input.credentialsPresent) missing.push('credenciais válidas');

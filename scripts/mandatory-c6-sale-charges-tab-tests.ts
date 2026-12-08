@@ -5,7 +5,10 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { isC6BolepixV2LiveReceipt } from '../lib/banking/c6/c6BolepixV2OpenApi';
+import {
+  C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER,
+  isC6BolepixV2LiveReceipt,
+} from '../lib/banking/c6/c6BolepixV2OpenApi';
 
 function assert(condition: boolean, message: string) {
   if (!condition) throw new Error(message);
@@ -25,8 +28,9 @@ const interCarne = read('lib/banking/inter/interCarnePdf.ts');
 
 const companyId = 'f26f2331-1885-4ac6-8d0e-4131cc8a8014';
 const integrationId = 'b5cc1de3-172b-4926-a528-36cebc14db51';
-const entrada = '693281b1-4d61-4209-adcc-0b378968aed3';
+const entrada = C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER;
 const siblings = [
+  '693281b1-4d61-4209-adcc-0b378968aed3',
   '25c9d7c7-fd95-43b1-97ba-8a1953469e0e',
   '4f1f6dea-53c1-4a96-91d3-c31d1dd1dca3',
   '10c81966-7ced-4e09-9f45-df04496dcefe',

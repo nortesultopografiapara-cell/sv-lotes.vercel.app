@@ -57,3 +57,22 @@ export function buildC6BolepixV2EmissionBody(
   }
   return body;
 }
+
+/**
+ * Boleto V2 sem Pix (homologação Opção A).
+ * Não é fallback de falha do Bolepix — só quando a modalidade explícita é BANK_SLIP_ONLY.
+ */
+export function buildC6BolepixV2BankSlipOnlyBody(
+  input: Omit<C6BolepixV2CreateInput, 'pixKey'>,
+  now = new Date(),
+): Record<string, unknown> {
+  const body = buildC6BolepixV2CreateBody({ ...input, pixKey: null }, now);
+  const payment = body.payment_method as { pix?: unknown; bank_slip?: { billing_scheme?: string } };
+  if (payment.pix != null) {
+    throw new Error('A modalidade sem Pix não pode incluir payment_method.pix.');
+  }
+  if (payment.bank_slip?.billing_scheme !== '15' && payment.bank_slip?.billing_scheme !== '21') {
+    throw new Error('Carteira Bolepix inválida.');
+  }
+  return body;
+}

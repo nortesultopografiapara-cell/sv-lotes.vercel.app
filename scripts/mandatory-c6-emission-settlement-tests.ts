@@ -304,7 +304,12 @@ async function main() {
       now: NOW,
     });
   } catch (error) {
-    v1Retired = error instanceof Error && error.message.includes('Bolepix v2');
+    // BANK_SLIP_ONLY não exige EVP; a trava seguinte é reserva/validação Bolepix — nunca o POST v1.
+    v1Retired =
+      error instanceof Error &&
+      (/Bolepix v2|Não foi possível reservar o Bolepix|Bolepix exige/.test(error.message) ||
+        error.name === 'C6BolepixV2ValidationError' ||
+        error.name === 'C6BolepixPixKeyRequiredError');
   }
   assert(v1Retired && emittedCalls.n === 0 && emitted.reservations.length === 0, 'nova emissão não chama a API v1 nem reserva');
   assert(!emittedCalls.body.includes('/v1/bank_slips/'), 'não há fallback para o POST v1');

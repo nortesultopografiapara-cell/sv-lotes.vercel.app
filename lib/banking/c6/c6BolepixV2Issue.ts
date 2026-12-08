@@ -20,10 +20,11 @@ const DEFINITIVE = new Set([400, 401, 403, 404, 422]);
 
 export function c6BolepixV2Endpoint(environment: BankEnvironment): string {
   const url = environment === 'PRODUCTION' ? C6_BOLEPIX_V2_URL.PRODUCTION : C6_BOLEPIX_V2_URL.SANDBOX;
-  if (!url.startsWith('https://') || !url.includes('/v2/bank_slips/')) {
+  // Aceita somente a forma sem barra final (HTTP 201 Sandbox + OpenAPI path).
+  if (!url.startsWith('https://') || !/\/v2\/bank_slips$/.test(url)) {
     throw new Error('O Bolepix só pode ser enviado ao endpoint oficial v2.');
   }
-  if (url.includes('/v1/bank_slips/')) {
+  if (url.includes('/v1/bank_slips')) {
     throw new Error('O Bolepix não usa a API v1.');
   }
   return url;

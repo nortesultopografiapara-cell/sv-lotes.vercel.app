@@ -683,7 +683,13 @@ async function main() {
   const openApi = await import('../lib/banking/c6/c6BolepixV2OpenApi');
   assert(openApi.C6_BOLEPIX_V2_LIVE_CALLS_ENABLED === true, 'a chamada real fica compilada');
   assert(openApi.C6_BOLEPIX_V2_RELEASED_INTEGRATIONS.length === 1, 'uma integração está nomeada');
-  assert(openApi.C6_BOLEPIX_V2_RELEASED_RECEIPTS.length === 1, 'uma parcela está nomeada');
+  assert(openApi.C6_BOLEPIX_V2_RELEASED_RECEIPTS.length === 1, 'uma parcela de homologação está nomeada');
+  assert(openApi.C6_BOLEPIX_V2_ARCHIVED_RECEIPTS.length === 1, 'a parcela antiga permanece arquivada');
+  assert(openApi.C6_BOLEPIX_V2_HOMOLOG_MODALITY === 'BANK_SLIP_ONLY', 'modalidade atual é boleto sem Pix');
+  assert(openApi.C6_BOLEPIX_V2_RELEASED_RECEIPTS[0].receiptId === openApi.C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER, 'allowlist aponta ao recebível de homologação');
+assert(openApi.C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER === '5b3c6f69-db38-4d97-95b4-fecf102a2036', 'UUID real Mundo Novo LT93');
+  assert(openApi.isC6BolepixV2ArchivedReceipt('f26f2331-1885-4ac6-8d0e-4131cc8a8014', '693281b1-4d61-4209-adcc-0b378968aed3'), 'recibo antigo arquivado');
+  assert(openApi.isC6BolepixV2BlockedReference('979ED9478CCAFCE5B66C4B3FAD'), 'ref recusada bloqueada');
   const released = openApi.C6_BOLEPIX_V2_RELEASED_RECEIPTS[0];
   assert(
     openApi.isC6BolepixV2LiveReceipt(released.companyId, released.integrationId, released.receiptId),
@@ -742,7 +748,7 @@ async function main() {
   const sentPix = (sealedPayload.body.payment_method as { pix: { type: string; key: string }; bank_slip: { billing_scheme: string } }).pix;
   assert(sentPix.type === 'EVP' && sentPix.key === sample, 'a EVP decifrada entra no pedido');
   assert(sentPix.key !== saved.record.fingerprint, 'a impressão digital não é a chave Pix');
-  assert(sealedPayload.endpoint.includes('/v2/bank_slips/') && !sealedPayload.endpoint.includes('/v1/'), 'o pedido aponta para o endpoint v2');
+  assert(/\/v2\/bank_slips$/.test(sealedPayload.endpoint) && !sealedPayload.endpoint.includes('/v1/'), 'o pedido aponta para o endpoint v2');
   assert(!JSON.stringify(issue.redactC6BolepixV2Body(sealedPayload.body)).includes(sample), 'a evidência pública não leva a EVP');
   assert(issue.redactC6BolepixSecret(`falha ${sample}`).includes('[chave]'), 'mensagem de erro não conserva a EVP');
   let bankCalls = 0;
@@ -760,7 +766,7 @@ async function main() {
     allowSimulatedHttp: true,
     fetchFn: async (url, init) => {
       bankCalls += 1;
-      assert(url.includes('/v2/bank_slips/') && !url.includes('/v1/bank_slips/'), 'o HTTP simulado não usa a v1');
+      assert(/\/v2\/bank_slips(?:\/|$)/.test(url) && !url.includes('/v1/bank_slips'), 'o HTTP simulado não usa a v1');
       assert(String(init.body || '').includes(sample), 'o corpo enviado leva a EVP decifrada');
       return {
         status: 201,
@@ -824,7 +830,7 @@ async function main() {
     accessToken: 'token-de-teste',
     body: officialBody,
   });
-  assert(plan.url === 'https://baas-api.c6bank.info/v2/bank_slips/', 'produção usa o host oficial v2');
+  assert(plan.url === 'https://baas-api.c6bank.info/v2/bank_slips', 'produção usa o host oficial v2');
   assert(plan.method === 'POST', 'a emissão é POST');
   assert(plan.headers.Authorization === 'Bearer token-de-teste', 'o pedido leva o Bearer');
   assert(plan.redactedHeaders.Authorization === 'Bearer [redacted]', 'o cabeçalho público não leva o token');
@@ -1234,11 +1240,13 @@ async function proveAuthorizedReceiptReachesTransport() {
   const { serializeC6CertificateCredential } = await import('../lib/banking/c6/c6LocalValidation');
   const { encryptBankingSecret } = await import('../lib/banking/credentialsCrypto');
   const { c6BolepixV2ReferenceForInstallment } = await import('../lib/banking/c6/c6BolepixV2Emission');
+  const { C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER } = await import('../lib/banking/c6/c6BolepixV2OpenApi');
   const companyId = 'f26f2331-1885-4ac6-8d0e-4131cc8a8014';
   const integrationId = 'b5cc1de3-172b-4926-a528-36cebc14db51';
   const accountId = '7b8663bb-8520-42d5-aa62-f2a30ec84464';
-  const receiptId = '693281b1-4d61-4209-adcc-0b378968aed3';
+  const receiptId = C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER;
   const siblings = [
+    '693281b1-4d61-4209-adcc-0b378968aed3',
     '25c9d7c7-fd95-43b1-97ba-8a1953469e0e',
     '4f1f6dea-53c1-4a96-91d3-c31d1dd1dca3',
     '10c81966-7ced-4e09-9f45-df04496dcefe',
@@ -1465,7 +1473,6 @@ async function proveAuthorizedReceiptReachesTransport() {
           digitable_line: '33690000000000000000000000000000000000000000000',
           bar_code: '33690000000000000000000000000000000000000000',
         },
-        pix: { type: 'EVP', qr_code: '00020126' },
       },
     });
   }
@@ -1483,18 +1490,18 @@ async function proveAuthorizedReceiptReachesTransport() {
   const sent = JSON.parse(calls[0].body) as {
     amount: number;
     due_date: string;
-    payment_method: { bank_slip: { billing_scheme: string }; pix: { type: string; key: string } };
+    payment_method: { bank_slip: { billing_scheme: string }; pix?: unknown };
   };
-  assert(calls[0].method === 'POST' && calls[0].url === 'https://baas-api.c6bank.info/v2/bank_slips/', 'o transporte usa POST /v2/bank_slips/');
+  assert(calls[0].method === 'POST' && calls[0].url === 'https://baas-api.c6bank.info/v2/bank_slips', 'o transporte usa POST /v2/bank_slips');
   assert(!calls[0].url.includes('/v1/'), 'o transporte não usa a API v1');
   assert(
     sent.amount === 10 &&
       sent.due_date === '2026-11-26' &&
       sent.payment_method.bank_slip.billing_scheme === '15' &&
-      sent.payment_method.pix.type === 'EVP' &&
-      sent.payment_method.pix.key === evp,
-    'o payload oficial leva valor, vencimento, carteira 15 e a EVP',
+      sent.payment_method.pix == null,
+    'Opção A: payload sem Pix, com valor, vencimento e carteira 15',
   );
+  assert(!JSON.stringify(sent).includes(evp), 'a EVP cadastrada não entra no boleto sem Pix');
   assert(ready.tables.finance_receipts[0].amount === 10, 'a parcela não é alterada');
   const again = await emitC6InstallmentBoleto(ready.admin as never, companyId, receiptId, {
     now,

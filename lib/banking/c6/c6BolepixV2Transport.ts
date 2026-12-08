@@ -76,9 +76,9 @@ export function planC6BolepixV2Request(input: {
   let url = base;
   if (input.operation !== 'create') {
     const reference = assertC6BolepixV2Reference(String(input.externalReferenceId || ''));
-    url = `${base}${encodeURIComponent(reference)}${input.operation === 'pdf' ? '/pdf' : ''}`;
+    url = `${base}/${encodeURIComponent(reference)}${input.operation === 'pdf' ? '/pdf' : ''}`;
   }
-  if (!url.includes('/v2/bank_slips/') || url.includes('/v1/bank_slips/')) {
+  if (!/\/v2\/bank_slips(\/|$)/.test(url) || url.includes('/v1/bank_slips')) {
     throw new Error('O Bolepix só pode ser enviado ao endpoint oficial v2.');
   }
   const headers: Record<string, string> = {

@@ -115,7 +115,7 @@ export async function executeC6BolepixV2Create(params: {
 }): Promise<C6BolepixV2CallResult & { body: Record<string, unknown>; responseBody: unknown }> {
   const body = buildC6BolepixV2CreateBody(params.input, params.now);
   const url = baseUrl(params.input.environment);
-  if (!url.includes('/v2/bank_slips/')) {
+  if (!/\/v2\/bank_slips(?:\/|$)/.test(url)) {
     throw new Error('O Bolepix só pode ser enviado ao endpoint oficial v2.');
   }
   try {
@@ -165,7 +165,7 @@ export async function executeC6BolepixV2Get(params: {
   allowSimulatedHttp?: boolean;
 }): Promise<C6BolepixV2CallResult> {
   const reference = assertC6BolepixV2Reference(params.externalReferenceId);
-  const url = `${baseUrl(params.environment)}${encodeURIComponent(reference)}`;
+  const url = `${baseUrl(params.environment)}/${encodeURIComponent(reference)}`;
   const response = await execute(
     params.fetchFn,
     url,
@@ -205,7 +205,7 @@ export async function executeC6BolepixV2Pdf(params: {
   allowSimulatedHttp?: boolean;
 }): Promise<C6BolepixV2CallResult> {
   const reference = assertC6BolepixV2Reference(params.externalReferenceId);
-  const url = `${baseUrl(params.environment)}${encodeURIComponent(reference)}/pdf`;
+  const url = `${baseUrl(params.environment)}/${encodeURIComponent(reference)}/pdf`;
   const response = await execute(
     params.fetchFn,
     url,

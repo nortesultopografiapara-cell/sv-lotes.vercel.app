@@ -5,7 +5,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildC6CarnePdfBytes, c6CarneIncompleteNotice } from '../lib/banking/c6/c6CarnePdf';
-import { isC6BolepixV2LiveReceipt } from '../lib/banking/c6/c6BolepixV2OpenApi';
+import {
+  C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER,
+  isC6BolepixV2LiveReceipt,
+} from '../lib/banking/c6/c6BolepixV2OpenApi';
 import type { CompanyAsaasChargeResponse } from '../lib/finance/companyAsaasChargeTypes';
 import type { SaleChargesSummary } from '../lib/finance/saleChargesShared';
 import { saleCarneBoletoSheetCount } from '../lib/finance/saleCarneSlotLayout';
@@ -174,15 +177,23 @@ async function main() {
     isC6BolepixV2LiveReceipt(
       'f26f2331-1885-4ac6-8d0e-4131cc8a8014',
       'b5cc1de3-172b-4926-a528-36cebc14db51',
-      '693281b1-4d61-4209-adcc-0b378968aed3',
+      C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER,
     ),
     'a entrada autorizada permanece a única',
   );
   assert(
     !isC6BolepixV2LiveReceipt(
-      '00000000-0000-4000-8000-000000000099',
+      'f26f2331-1885-4ac6-8d0e-4131cc8a8014',
       'b5cc1de3-172b-4926-a528-36cebc14db51',
       '693281b1-4d61-4209-adcc-0b378968aed3',
+    ),
+    'a parcela antiga permanece arquivada',
+  );
+  assert(
+    !isC6BolepixV2LiveReceipt(
+      '00000000-0000-4000-8000-000000000099',
+      'b5cc1de3-172b-4926-a528-36cebc14db51',
+      C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER,
     ),
     'outra empresa continua bloqueada',
   );
