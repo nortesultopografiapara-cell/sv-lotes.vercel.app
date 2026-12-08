@@ -17,7 +17,7 @@ function read(rel: string): string {
 }
 
 function testAllowlist(): void {
-  assert.equal(SAAS_ASAAS_DIAGNOSTICS_TEMPORARY, true);
+  assert.equal(SAAS_ASAAS_DIAGNOSTICS_TEMPORARY, false);
   assert.equal(SAAS_ASAAS_DIAGNOSTIC_COMPANIES.length, 4);
   assert.ok(isAllowedSaasAsaasDiagnosticAction('config'));
   assert.ok(isAllowedSaasAsaasDiagnosticAction('december_charges'));

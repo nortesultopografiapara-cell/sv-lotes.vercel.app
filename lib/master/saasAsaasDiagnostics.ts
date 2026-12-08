@@ -7,7 +7,8 @@ import { assertHomologOutboundAllowed } from '@/lib/homolog/env';
 import { formatApiErrorMessage } from '@/lib/formatApiErrorMessage';
 import { isAsaasConfigured } from '@/lib/payments/providers/asaas';
 
-export const SAAS_ASAAS_DIAGNOSTICS_TEMPORARY = true;
+/** Desativado após diagnóstico Fase 05 (08/12/2026). */
+export const SAAS_ASAAS_DIAGNOSTICS_TEMPORARY = false;
 
 /** Empresas comerciais sob diagnóstico dezembro/2026. */
 export const SAAS_ASAAS_DIAGNOSTIC_COMPANIES = [
