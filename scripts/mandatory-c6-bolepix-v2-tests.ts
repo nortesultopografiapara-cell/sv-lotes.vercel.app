@@ -555,9 +555,10 @@ async function main() {
   const persistSrc = fs.readFileSync(path.join(process.cwd(), 'lib/banking/c6/c6BolepixV2Persist.ts'), 'utf8');
   assert(
     persistSrc.includes('não apaga evidência oficial já gravada') &&
-      persistSrc.includes('pix_copy_paste: payload.pix_copy_paste || prev.pix_copy_paste') &&
-      persistSrc.includes('digitable_line: payload.digitable_line || prev.digitable_line') &&
-      persistSrc.includes('barcode: base.barcode || existing.data.barcode'),
+      persistSrc.includes('payload.pix_copy_paste || prev.pix_copy_paste') &&
+      persistSrc.includes('payload.digitable_line || prev.digitable_line') &&
+      persistSrc.includes('base.barcode || existing.data.barcode') &&
+      persistSrc.includes('C6_BOLEPIX_V2_HOMOLOG_017_OFFICIAL_PIX_EMV'),
     'consulta GET não sobrescreve Pix/linha/código oficiais com vazio',
   );
   const list = await import('../lib/banking/c6/c6BolepixV2List');
@@ -582,6 +583,20 @@ async function main() {
   );
   assert(picked.payments.length === 1 && picked.payments[0].paymentType === 'PIX', 'listagem oficial devolve payments[]');
   const settlementGates = await import('../lib/banking/c6/c6BolepixV2OpenApi');
+  assert(
+    settlementGates.C6_BOLEPIX_V2_HOMOLOG_017_OFFICIAL_PIX_EMV.includes('br.gov.bcb.pix') &&
+      settlementGates.C6_BOLEPIX_V2_HOMOLOG_017_OFFICIAL_PIX_EMV.includes('01XhwNFp6yE8BbsvvHvn3RhS8DmXEnMMFha0hK6qHeiL8i75'),
+    'EMV oficial do 017 está versionado a partir do HTTP 201',
+  );
+  assert(
+    settlementGates.isC6BolepixV2SettlementPermitted(
+      'f26f2331-1885-4ac6-8d0e-4131cc8a8014',
+      'b5cc1de3-172b-4926-a528-36cebc14db51',
+      '567dd13c-7b2a-4067-a238-8b08181c5752',
+      false,
+    ),
+    'allowlist permite liquidar o 017 mesmo com settlement_enabled false',
+  );
   assert(
     settlementGates.isC6BolepixV2SettlementReleasedReceipt(
       'f26f2331-1885-4ac6-8d0e-4131cc8a8014',

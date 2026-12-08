@@ -140,6 +140,8 @@ function drawItfBarcode(
 async function resolveOfficialPixImage(
   charge: CompanyAsaasChargeResponse,
 ): Promise<string | null> {
+  // Cobrança já liquidada: não exibir QR de pagamento ativo.
+  if (String(charge.status || '').toUpperCase() === 'PAID') return null;
   const existing = String(charge.pixQrCode || '').trim();
   if (existing.startsWith('data:image')) return existing;
   if (/^[A-Za-z0-9+/=]+$/.test(existing) && existing.length > 80) {

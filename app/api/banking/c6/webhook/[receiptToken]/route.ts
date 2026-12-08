@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { executeC6BankSlipGet } from '@/lib/banking/c6/c6BoletoClient';
 import { loadC6SecretsForGrantedOperation } from '@/lib/banking/c6/c6ConfigRepository';
+import { queryC6InstallmentBoleto } from '@/lib/banking/c6/c6InstallmentCharge';
 import { processC6WebhookNotification } from '@/lib/banking/c6/c6WebhookProcessor';
 import { consumeC6WebhookAttempt, C6_WEBHOOK_MAX_BODY_BYTES } from '@/lib/banking/c6/c6WebhookNotification';
 import { createAdminSupabase } from '@/lib/supabase/server';
@@ -65,6 +66,12 @@ export async function POST(
         httpStatus: queried.httpStatus || 503,
         body: queried.evidence.responseBody,
       };
+    },
+    settleV2Receipt: async ({ integration, financeReceiptId }) => {
+      const queried = await queryC6InstallmentBoleto(client, integration.companyId, financeReceiptId, {
+        settle: true,
+      });
+      return queried.settlement;
     },
   });
   return NextResponse.json(result.body, { status: result.status });

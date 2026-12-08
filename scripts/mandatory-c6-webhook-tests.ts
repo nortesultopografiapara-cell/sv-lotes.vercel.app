@@ -360,9 +360,77 @@ async function main() {
   );
   const panel = fs.readFileSync(path.join(root, 'components/finance/C6BankConfigPanel.tsx'), 'utf8');
   assert(receiver.includes('executeC6BankSlipGet') && receiver.includes('processC6WebhookNotification'), 'o receptor consulta o boleto');
+  assert(receiver.includes('settleV2Receipt') && receiver.includes('queryC6InstallmentBoleto'), 'o receptor confirma Bolepix V2 pela consulta oficial');
   assert(!receiver.includes('allowSimulatedHttp'), 'o receptor não usa consulta simulada');
   assert(panel.includes('Não cadastrado no Banco C6'), 'a tela não mostra o webhook como cadastrado');
   assert(panel.includes('Conciliação automática desligada'), 'a conciliação automática permanece desligada');
+
+  const allowlistV2 = memory();
+  allowlistV2.tables.bank_integrations[0].metadata = {
+    c6: {
+      emission_enabled: false,
+      webhook_enabled: false,
+      settlement_enabled: false,
+      webhook_receipt_token: TOKEN,
+    },
+  };
+  allowlistV2.tables.bank_charges[0].metadata = { api: 'v2', documentKind: 'bolepix_v2' };
+  let v2SettleCalls = 0;
+  const allowlistResult = await processC6WebhookNotification(allowlistV2.admin as never, {
+    receiptToken: TOKEN,
+    body: notice(),
+    confirmSlip: async () => {
+      throw new Error('V2 não usa GET v1');
+    },
+    settleV2Receipt: async () => {
+      v2SettleCalls += 1;
+      const settled = await applyC6SettlementTransaction(allowlistV2.tables, {
+        companyId: COMPANY,
+        chargeId: 'charge-1',
+        receiptId: RECEIPT,
+        integrationId: INTEGRATION,
+        financialAccountId: 'fa-1',
+        bankSlipId: 'slip-1',
+        paidAmount: 10.5,
+        paidOn: '2026-12-21',
+      });
+      return {
+        paid: settled.code === 'settled' || settled.code === 'duplicate',
+        duplicate: settled.code === 'duplicate',
+        divergent: false,
+        receiptUpdated: settled.receiptUpdated === true,
+        financeReceiptId: RECEIPT,
+        cashMovementId: settled.cashMovementId ? String(settled.cashMovementId) : null,
+        bankSlipId: 'slip-1',
+        message: String(settled.code || ''),
+      };
+    },
+  });
+  assert(
+    allowlistResult.body.paid === true && v2SettleCalls === 1 && allowlistV2.tables.cash_movements.length === 1,
+    'allowlist V2 liquida sem emission_enabled/settlement_enabled da empresa',
+  );
+
+  const blockedCompany = memory();
+  blockedCompany.tables.bank_integrations[0].metadata = {
+    c6: {
+      emission_enabled: false,
+      webhook_enabled: false,
+      settlement_enabled: false,
+      webhook_receipt_token: TOKEN,
+    },
+  };
+  blockedCompany.tables.bank_charges[0].finance_receipt_id = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  blockedCompany.tables.finance_receipts[0].id = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const blockedResult = await processC6WebhookNotification(blockedCompany.admin as never, {
+    receiptToken: TOKEN,
+    body: notice(),
+    confirmSlip: async () => ({ httpStatus: 200, body: paidBody() }),
+  });
+  assert(
+    blockedResult.body.paid !== true && blockedCompany.tables.cash_movements.length === 0,
+    'parcela fora da allowlist não baixa com flags desligadas',
+  );
 
   console.log('C6_WEBHOOK_OK');
 }

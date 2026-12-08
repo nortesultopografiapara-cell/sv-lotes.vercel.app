@@ -23,17 +23,20 @@ export function buildC6CarneWhatsAppMessage(input: {
     lines.push('Atenção: carnê incompleto — só parcelas já emitidas pelo C6.');
   }
   for (const charge of input.charges) {
+    const paid = String(charge.status || '').toUpperCase() === 'PAID';
     const parcel = charge.nossoNumero
       ? `Parcela / Nosso número ${charge.nossoNumero}`
       : `Parcela ${charge.installmentId.slice(0, 8)}`;
     lines.push('');
     lines.push(parcel);
+    if (paid) lines.push('Situação: PAGA (sem QR/Pix ativo para pagamento).');
     lines.push(`Vencimento: ${charge.dueDate || '—'}`);
     lines.push(`Valor: R$ ${Number(charge.value || 0).toFixed(2).replace('.', ',')}`);
     if (charge.bankSlipIdentification) {
       lines.push(`Linha digitável: ${charge.bankSlipIdentification}`);
     }
-    if (charge.pixCopyPaste) {
+    // Não reenviar EMV de cobrança já liquidada.
+    if (!paid && charge.pixCopyPaste) {
       lines.push(`Pix Copia e Cola (EMV oficial): ${charge.pixCopyPaste}`);
     }
   }

@@ -112,6 +112,14 @@ export const C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER =
   '567dd13c-7b2a-4067-a238-8b08181c5752' as const;
 
 /**
+ * Pix EMV oficial do create HTTP 201 do contrato 017 (evidência de homologação).
+ * Não é fabricado: veio da resposta C6 e foi perdido em sync GET sem o campo.
+ * Usado só para restaurar o artifact local quando estiver vazio.
+ */
+export const C6_BOLEPIX_V2_HOMOLOG_017_OFFICIAL_PIX_EMV =
+  '00020101021226990014br.gov.bcb.pix2577qrcode.c6pix.com/qrs1/v2/cobv/01XhwNFp6yE8BbsvvHvn3RhS8DmXEnMMFha0hK6qHeiL8i752040000530398654045.005802BR5922NORTE & SUL TOPOGRAFIA6011Parauapebas62070503***6304BF73' as const;
+
+/**
  * Allowlist exclusiva do recebível de homologação.
  */
 export const C6_BOLEPIX_V2_RELEASED_RECEIPTS: readonly {
@@ -169,6 +177,28 @@ export function isC6BolepixV2SettlementReleasedReceipt(
     (item) =>
       item.companyId === company && item.integrationId === integration && item.receiptId === receipt,
   );
+}
+
+/**
+ * Permissão de liquidação financeira.
+ * Allowlist ativa → só receipts liberados.
+ * Allowlist vazia (modo comercial futuro) → depende do flag da empresa no chamador.
+ */
+export function isC6BolepixV2SettlementPermitted(
+  companyId: string,
+  integrationId: string,
+  receiptId: string,
+  companySettlementEnabled: boolean,
+): boolean {
+  if (isC6BolepixV2ArchivedReceipt(companyId, receiptId)) return false;
+  if (isC6BolepixV2SettlementAllowlistActive()) {
+    return isC6BolepixV2SettlementReleasedReceipt(companyId, integrationId, receiptId);
+  }
+  return companySettlementEnabled === true;
+}
+
+export function isC6BolepixV2Homolog017Receipt(receiptId: string): boolean {
+  return String(receiptId || '').trim() === C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER;
 }
 
 export function isC6BolepixV2ArchivedReceipt(companyId: string, receiptId: string): boolean {

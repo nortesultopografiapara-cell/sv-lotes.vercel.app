@@ -1,9 +1,14 @@
 /**
  * Receptor C6. A notificação só indica o boleto.
- * PAID consulta GET /v1/bank_slips/{id} e baixa pela RPC já instalada.
+ * V1: PAID consulta GET /v1/bank_slips/{id} e baixa pela RPC.
+ * V2 (Bolepix): confirma via consulta oficial + listagem payments[] (sem inventar webhook V2).
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import {
+  isC6BolepixV2LiveReceipt,
+  isC6BolepixV2SettlementPermitted,
+} from '@/lib/banking/c6/c6BolepixV2OpenApi';
 import {
   readC6EmissionEnabled,
   readC6SettlementEnabled,
@@ -12,7 +17,9 @@ import {
   readConfirmedC6Payment,
   readOfficialC6BankSlip,
   settleC6PaidSlip,
+  type C6SettlementResult,
 } from '@/lib/banking/c6/c6PaymentSettlement';
+import { isC6BolepixV2BankCharge } from '@/lib/banking/c6/c6WebhookChargeKind';
 import { findC6IntegrationByReceiptToken, type C6WebhookIntegration } from '@/lib/banking/c6/c6WebhookReceipt';
 import {
   buildC6WebhookIdempotencyKey,
@@ -43,7 +50,14 @@ export async function processC6WebhookNotification(
     confirmSlip?: (input: {
       integration: C6WebhookIntegration;
       bankSlipId: string;
+      charge: Record<string, unknown>;
     }) => Promise<C6WebhookSlipConfirmation>;
+    /** Caminho Bolepix V2: consulta oficial + payments[] + baixa idempotente. */
+    settleV2Receipt?: (input: {
+      integration: C6WebhookIntegration;
+      charge: Record<string, unknown>;
+      financeReceiptId: string;
+    }) => Promise<C6SettlementResult | null>;
   },
 ): Promise<C6WebhookProcessResult> {
   const parsed = parseC6WebhookNotification(input.body);
@@ -69,7 +83,15 @@ export async function processC6WebhookNotification(
   );
   await previous;
   try {
-    return await handleNotice(admin, integration, parsed.notice, key, input.now || new Date(), input.confirmSlip);
+    return await handleNotice(
+      admin,
+      integration,
+      parsed.notice,
+      key,
+      input.now || new Date(),
+      input.confirmSlip,
+      input.settleV2Receipt,
+    );
   } finally {
     release();
   }
@@ -84,7 +106,13 @@ async function handleNotice(
   confirmSlip?: (input: {
     integration: C6WebhookIntegration;
     bankSlipId: string;
+    charge: Record<string, unknown>;
   }) => Promise<C6WebhookSlipConfirmation>,
+  settleV2Receipt?: (input: {
+    integration: C6WebhookIntegration;
+    charge: Record<string, unknown>;
+    financeReceiptId: string;
+  }) => Promise<C6SettlementResult | null>,
 ): Promise<C6WebhookProcessResult> {
   const recent = await countRecent(admin, integration);
   if (recent >= 30) {
@@ -103,26 +131,71 @@ async function handleNotice(
       await mark(admin, claim.eventId, 'PROCESSED', null, now);
       return { status: 200, body: { accepted: true, informational: true, paid: false } };
     }
-    if (!readC6EmissionEnabled(integration.metadata)) {
-      await mark(admin, claim.eventId, 'IGNORED', 'Emissão C6 desativada para esta empresa.', now);
-      return { status: 200, body: { accepted: true, informational: true, paid: false } };
-    }
-    if (!readC6SettlementEnabled(integration.metadata)) {
-      await mark(admin, claim.eventId, 'IGNORED', 'Baixa automática C6 desativada para esta empresa.', now);
-      return { status: 200, body: { accepted: true, informational: true, paid: false } };
-    }
     const charge = await loadCharge(admin, integration, notice.externalId);
     if (!charge) {
       await mark(admin, claim.eventId, 'IGNORED', 'Cobrança C6 não encontrada nesta empresa.', now);
       return { status: 200, body: { accepted: true, informational: true, paid: false } };
     }
+    const financeReceiptId = String(charge.finance_receipt_id || '').trim();
+    const companySettlement = readC6SettlementEnabled(integration.metadata);
+    const settlementOk = isC6BolepixV2SettlementPermitted(
+      integration.companyId,
+      integration.id,
+      financeReceiptId,
+      companySettlement,
+    );
+    const emissionOk =
+      readC6EmissionEnabled(integration.metadata) ||
+      isC6BolepixV2LiveReceipt(integration.companyId, integration.id, financeReceiptId) ||
+      settlementOk;
+    if (!emissionOk) {
+      await mark(admin, claim.eventId, 'IGNORED', 'Emissão C6 desativada para esta empresa.', now);
+      return { status: 200, body: { accepted: true, informational: true, paid: false } };
+    }
+    if (!settlementOk) {
+      await mark(admin, claim.eventId, 'IGNORED', 'Baixa automática C6 desativada para esta empresa.', now);
+      return { status: 200, body: { accepted: true, informational: true, paid: false } };
+    }
+
+    if (isC6BolepixV2BankCharge(charge)) {
+      if (!settleV2Receipt || !financeReceiptId) {
+        await mark(admin, claim.eventId, 'FAILED', 'Consulta oficial Bolepix V2 indisponível.', now);
+        return { status: 503, body: { accepted: false, error: 'Consulta oficial Bolepix V2 indisponível.' } };
+      }
+      let settlement: C6SettlementResult | null;
+      try {
+        settlement = await settleV2Receipt({ integration, charge, financeReceiptId });
+      } catch {
+        await mark(admin, claim.eventId, 'FAILED', 'Falha temporária ao consultar o Bolepix C6.', now);
+        return { status: 503, body: { accepted: false, error: 'Falha temporária ao consultar o Bolepix C6.' } };
+      }
+      if (!settlement) {
+        await mark(admin, claim.eventId, 'IGNORED', 'Pagamento C6 não confirmado na consulta oficial.', now);
+        return { status: 200, body: { accepted: true, informational: true, paid: false } };
+      }
+      if (settlement.paid && settlement.duplicate) {
+        await mark(admin, claim.eventId, 'DUPLICATE', null, now);
+        return { status: 200, body: { accepted: true, duplicate: true, paid: true } };
+      }
+      if (settlement.paid) {
+        await mark(admin, claim.eventId, 'PROCESSED', null, now);
+        return { status: 200, body: { accepted: true, paid: true } };
+      }
+      await mark(admin, claim.eventId, 'IGNORED', settlement.message, now);
+      return { status: 200, body: { accepted: true, informational: true, paid: false } };
+    }
+
     if (!confirmSlip) {
       await mark(admin, claim.eventId, 'FAILED', 'Consulta oficial do boleto C6 indisponível.', now);
       return { status: 503, body: { accepted: false, error: 'Consulta oficial do boleto C6 indisponível.' } };
     }
     let confirmation: C6WebhookSlipConfirmation;
     try {
-      confirmation = await confirmSlip({ integration, bankSlipId: notice.externalId });
+      confirmation = await confirmSlip({
+        integration,
+        bankSlipId: notice.externalId,
+        charge,
+      });
     } catch {
       await mark(admin, claim.eventId, 'FAILED', 'Falha temporária ao consultar o boleto C6.', now);
       return { status: 503, body: { accepted: false, error: 'Falha temporária ao consultar o boleto C6.' } };

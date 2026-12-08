@@ -105,8 +105,9 @@ export function reconcileC6BolepixV2Query(input: {
 }
 
 /**
- * OpenAPI 1.2.0 não descreve o webhook do Bolepix.
- * A recuperação oficial é GET + listagem com payments[].
+ * OpenAPI 1.2.0 não descreve payload próprio de webhook Bolepix.
+ * O receptor BANK_SLIP (V1 notifications) + confirmação V2 (GET/list) é o caminho oficial.
+ * Esta função permanece informativa: a baixa real ocorre em processC6WebhookNotification.
  */
 export function reconcileC6BolepixV2Webhook(): C6BolepixReconciliation {
   return {
@@ -115,7 +116,7 @@ export function reconcileC6BolepixV2Webhook(): C6BolepixReconciliation {
     status: 'UNKNOWN',
     paymentType: null,
     message:
-      'O OpenAPI 1.2.0 não descreve o webhook do Bolepix. Use a consulta bancária oficial para conciliar.',
+      'Notificação BANK_SLIP não liquida sozinha. Confirme via consulta Bolepix V2 + payments[] (listagem) no receptor.',
     externalPaymentId: null,
     paymentAmount: null,
     paymentDate: null,

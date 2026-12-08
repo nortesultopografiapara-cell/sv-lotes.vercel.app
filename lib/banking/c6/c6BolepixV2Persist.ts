@@ -5,6 +5,10 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
+  C6_BOLEPIX_V2_HOMOLOG_017_OFFICIAL_PIX_EMV,
+  isC6BolepixV2Homolog017Receipt,
+} from '@/lib/banking/c6/c6BolepixV2OpenApi';
+import {
   officialC6BolepixFromResponse,
   type C6BolepixOfficialRecord,
 } from '@/lib/banking/c6/c6BolepixV2Official';
@@ -116,12 +120,19 @@ export async function upsertC6BolepixOfficialRecord(
       .eq('company_id', input.companyId)
       .maybeSingle();
     const prev = (previous.data || {}) as Record<string, unknown>;
+    const recoveredHomologPix =
+      !payload.pix_copy_paste &&
+      !prev.pix_copy_paste &&
+      isC6BolepixV2Homolog017Receipt(input.financeReceiptId)
+        ? C6_BOLEPIX_V2_HOMOLOG_017_OFFICIAL_PIX_EMV
+        : null;
     const mergedPayload = {
       ...payload,
       digitable_line: payload.digitable_line || prev.digitable_line || null,
       bar_code: payload.bar_code || prev.bar_code || null,
       our_number: payload.our_number || prev.our_number || null,
-      pix_copy_paste: payload.pix_copy_paste || prev.pix_copy_paste || null,
+      pix_copy_paste:
+        payload.pix_copy_paste || prev.pix_copy_paste || recoveredHomologPix || null,
       pix_qr_image: payload.pix_qr_image || prev.pix_qr_image || null,
       pix_mime_type: payload.pix_mime_type || prev.pix_mime_type || null,
       pix_reference: payload.pix_reference || prev.pix_reference || null,
@@ -212,13 +223,24 @@ export async function upsertC6BolepixBankCharge(
     if (currentExternal && currentExternal !== official.c6Id) {
       throw new Error('Cobrança C6 já registrada com outro identificador.');
     }
+    const recoveredHomologPix =
+      !base.pix_copy_paste &&
+      !existing.data.pix_copy_paste &&
+      isC6BolepixV2Homolog017Receipt(input.financeReceiptId)
+        ? C6_BOLEPIX_V2_HOMOLOG_017_OFFICIAL_PIX_EMV
+        : null;
     const mergedBase = {
       ...base,
       barcode: base.barcode || existing.data.barcode || null,
       digitable_line: base.digitable_line || existing.data.digitable_line || null,
       our_number: base.our_number || existing.data.our_number || null,
-      pix_copy_paste: base.pix_copy_paste || existing.data.pix_copy_paste || null,
+      pix_copy_paste:
+        base.pix_copy_paste || existing.data.pix_copy_paste || recoveredHomologPix || null,
       pdf_url: base.pdf_url || existing.data.pdf_url || null,
+      charge_type:
+        base.pix_copy_paste || existing.data.pix_copy_paste || recoveredHomologPix
+          ? 'BOLETO_PIX'
+          : base.charge_type,
     };
     const { data, error } = await admin
       .from('bank_charges')

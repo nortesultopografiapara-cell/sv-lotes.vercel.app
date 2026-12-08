@@ -10,6 +10,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { resolveChargePayer } from '@/lib/buyerLegalEntity';
 import {
   isC6EmissionActivated,
+  isC6SettlementActivated,
   readC6BolepixActivationRequested,
 } from '@/lib/banking/c6/c6EmissionAuthorization';
 import {
@@ -41,6 +42,7 @@ import {
   isC6BolepixV2HomologBankSlipOnly,
   isC6BolepixV2LiveReceipt,
   isC6BolepixV2ReceiptCandidate,
+  isC6BolepixV2SettlementPermitted,
   isC6BolepixV2SettlementReleasedReceipt,
 } from '@/lib/banking/c6/c6BolepixV2OpenApi';
 import {
@@ -1226,9 +1228,17 @@ export async function queryC6InstallmentBoleto(
       if (listed.payments.length) payments = listed.payments;
     }
 
+    const companySettlementEnabled = simulated(options)
+      ? true
+      : await isC6SettlementActivated(admin, companyId).catch(() => false);
     const settlementGranted =
       simulated(options) ||
-      isC6BolepixV2SettlementReleasedReceipt(companyId, owned.integrationId, installmentId);
+      isC6BolepixV2SettlementPermitted(
+        companyId,
+        owned.integrationId,
+        installmentId,
+        companySettlementEnabled,
+      );
     const decision = reconcileC6BolepixV2Query({
       status: owned.result.fields?.status,
       billingType: owned.result.fields?.billingType,
