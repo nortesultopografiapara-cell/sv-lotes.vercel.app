@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
-import { assertSuperAdmin, createServiceSupabase } from '@/lib/apiSuperAdmin';
+import { createServiceSupabase } from '@/lib/apiSuperAdmin';
 import { getSaasCashStartAt } from '@/lib/saasFinanceSettings';
 import { loadSaasCashView } from '@/lib/saasCashMovements';
 import { createMasterApiPerfTracker } from '@/lib/masterApiPerfLog';
+import { requireMasterSuperAdminSession } from '@/lib/masterSaasSessionAuth';
 
 export const runtime = 'nodejs';
 
@@ -15,15 +16,15 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: configError }, { status: 500 });
   }
 
-  const { searchParams } = new URL(request.url);
-  const userId = searchParams.get('userId');
-  const auth = await perf.timeSupabase('auth.assertSuperAdmin', () =>
-    assertSuperAdmin(supabaseAdmin, userId),
+  const session = await perf.timeSupabase('auth.requireMasterSuperAdminSession', () =>
+    requireMasterSuperAdminSession(request, supabaseAdmin),
   );
-  if (!auth.ok) {
+  if (!session.ok) {
     perf.finish();
-    return NextResponse.json({ error: auth.error }, { status: 403 });
+    return session.response;
   }
+
+  const { searchParams } = new URL(request.url);
 
   try {
     const companyId = searchParams.get('companyId') || undefined;
@@ -45,7 +46,7 @@ export async function GET(request: Request) {
           supabaseAdmin,
           { companyId, type, fromDate, toDate },
           cashStartAt,
-          { enabled: false, createdBy: userId ?? undefined },
+          { enabled: false, createdBy: session.userId },
         ),
       (result) => result.movements.length,
     );

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { assertSuperAdmin, createServiceSupabase } from '@/lib/apiSuperAdmin';
+import { createServiceSupabase } from '@/lib/apiSuperAdmin';
 import { getSaasCashStartAt } from '@/lib/saasFinanceSettings';
 import {
   backfillSaasCashForPaidCharges,
@@ -10,6 +10,7 @@ import {
   formatApiErrorLogPayload,
   formatApiErrorMessage,
 } from '@/lib/formatApiErrorMessage';
+import { requireMasterSuperAdminSession } from '@/lib/masterSaasSessionAuth';
 
 export const runtime = 'nodejs';
 export const maxDuration = 300;
@@ -25,13 +26,11 @@ export async function POST(request: Request) {
 
   try {
     const body = await request.json();
-    const auth = await assertSuperAdmin(supabaseAdmin, body.userId);
-    if (!auth.ok) {
-      return NextResponse.json(
-        { error: formatApiErrorMessage(auth.error, 'Permissão negada.') },
-        { status: 403 },
-      );
+    const session = await requireMasterSuperAdminSession(request, supabaseAdmin, { body });
+    if (!session.ok) {
+      return session.response;
     }
+    const actorUserId = session.userId;
 
     const fromDate = String(body.fromDate || '').split('T')[0];
     const toDate = String(body.toDate || '').split('T')[0];
@@ -47,7 +46,7 @@ export async function POST(request: Request) {
     const syncResult = await syncAsaasCashMovements(supabaseAdmin, {
       fromDate,
       toDate,
-      createdBy: body.userId,
+      createdBy: actorUserId,
       cashStartAt,
     });
 
@@ -55,7 +54,7 @@ export async function POST(request: Request) {
       fromDate,
       toDate,
       companyId: body.companyId || undefined,
-      createdBy: body.userId,
+      createdBy: actorUserId,
       cashStartAt,
     });
 

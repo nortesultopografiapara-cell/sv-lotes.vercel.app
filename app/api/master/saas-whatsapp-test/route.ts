@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
-import { assertSuperAdmin, createServiceSupabase } from '@/lib/apiSuperAdmin';
+import { createServiceSupabase } from '@/lib/apiSuperAdmin';
 import { sendSaasWhatsAppTest } from '@/lib/saasWhatsAppTest';
 import { getZapiConfigStatus, isZapiConfigured } from '@/lib/whatsapp/zapiProvider';
+import { requireMasterSuperAdminSession } from '@/lib/masterSaasSessionAuth';
 
 export const runtime = 'nodejs';
 
@@ -11,10 +12,9 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: configError }, { status: 500 });
   }
 
-  const { searchParams } = new URL(request.url);
-  const auth = await assertSuperAdmin(supabaseAdmin, searchParams.get('userId'));
-  if (!auth.ok) {
-    return NextResponse.json({ error: auth.error }, { status: 403 });
+  const session = await requireMasterSuperAdminSession(request, supabaseAdmin);
+  if (!session.ok) {
+    return session.response;
   }
 
   const config = getZapiConfigStatus();
@@ -32,9 +32,9 @@ export async function POST(request: Request) {
 
   try {
     const body = await request.json();
-    const auth = await assertSuperAdmin(supabaseAdmin, body.userId);
-    if (!auth.ok) {
-      return NextResponse.json({ error: auth.error }, { status: 403 });
+    const session = await requireMasterSuperAdminSession(request, supabaseAdmin, { body });
+    if (!session.ok) {
+      return session.response;
     }
 
     const phone = String(body.phone || '').trim();
@@ -48,7 +48,7 @@ export async function POST(request: Request) {
 
     const result = await sendSaasWhatsAppTest(supabaseAdmin, {
       phone,
-      actorUserId: String(body.userId),
+      actorUserId: session.userId,
     });
 
     if (!result.ok) {

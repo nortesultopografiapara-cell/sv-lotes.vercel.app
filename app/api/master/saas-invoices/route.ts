@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { assertSuperAdmin, createServiceSupabase } from '@/lib/apiSuperAdmin';
+import { createServiceSupabase } from '@/lib/apiSuperAdmin';
 import {
   generateInvoiceForCompany,
   listMasterSaasInvoices,
@@ -8,6 +8,7 @@ import {
 import { generateMonthlySaasCharges } from '@/lib/saasCharges';
 import { assertSaasPaymentGatewayConfigured } from '@/lib/saasPaymentGateway';
 import { createMasterApiPerfTracker } from '@/lib/masterApiPerfLog';
+import { requireMasterSuperAdminSession } from '@/lib/masterSaasSessionAuth';
 
 export const runtime = 'nodejs';
 export const maxDuration = 300;
@@ -21,15 +22,15 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: configError }, { status: 500 });
   }
 
-  const { searchParams } = new URL(request.url);
-  const userId = searchParams.get('userId');
-  const auth = await perf.timeSupabase('auth.assertSuperAdmin', () =>
-    assertSuperAdmin(supabaseAdmin, userId),
+  const session = await perf.timeSupabase('auth.requireMasterSuperAdminSession', () =>
+    requireMasterSuperAdminSession(request, supabaseAdmin),
   );
-  if (!auth.ok) {
+  if (!session.ok) {
     perf.finish();
-    return NextResponse.json({ error: auth.error }, { status: 403 });
+    return session.response;
   }
+
+  const { searchParams } = new URL(request.url);
 
   try {
     const invoices = await perf.timeSupabase(
@@ -59,10 +60,11 @@ export async function POST(request: Request) {
 
   try {
     const body = await request.json();
-    const auth = await assertSuperAdmin(supabaseAdmin, body.userId);
-    if (!auth.ok) {
-      return NextResponse.json({ error: auth.error }, { status: 403 });
+    const session = await requireMasterSuperAdminSession(request, supabaseAdmin, { body });
+    if (!session.ok) {
+      return session.response;
     }
+    const actorUserId = session.userId;
 
     const action = String(body.action || 'generate_company').trim();
 
@@ -76,7 +78,7 @@ export async function POST(request: Request) {
 
       const result = await generateMonthlySaasCharges(supabaseAdmin, {
         referenceMonth: body.referenceMonth || undefined,
-        actorUserId: body.userId,
+        actorUserId,
       });
       return NextResponse.json({ success: true, ...result });
     }
@@ -131,7 +133,7 @@ export async function POST(request: Request) {
     await supabaseAdmin.from('audit_logs').insert({
       tenant_id: companyId,
       company_id: companyId,
-      user_id: body.userId,
+      user_id: actorUserId,
       module: 'SUBSCRIPTIONS',
       action: 'SAAS_INVOICE_GENERATED',
       description: `Cobrança ${result.invoice?.reference_month} — ${result.invoice?.invoice_number}`,

@@ -29,8 +29,7 @@ function testAllowlist(): void {
 
 function testRouteGuards(): void {
   const route = read('app/api/master/saas-asaas-diagnostics/route.ts');
-  assert.ok(route.includes('getRequestAuthUser'), 'exige sessão');
-  assert.ok(route.includes('assertSuperAdmin'), 'exige SUPER_ADMIN');
+  assert.ok(route.includes('requireMasterSuperAdminSession'), 'exige sessão Master');
   assert.ok(route.includes("export async function GET"), 'somente GET');
   assert.ok(!route.includes('export async function POST'), 'sem POST');
   assert.ok(!route.includes('export async function PUT'), 'sem PUT');
@@ -39,6 +38,9 @@ function testRouteGuards(): void {
   assert.ok(route.includes('SAAS_ASAAS_DIAGNOSTIC_COMPANIES'), 'allowlist empresas');
   assert.ok(!route.includes('ASAAS_API_KEY'), 'não imprime chave');
   assert.ok(route.includes('TEMPORÁRIO') || route.includes('TEMPORARIO') || route.includes('TEMPORARY') || route.includes('temporário') || route.includes('Tempor'), 'marcado temporário');
+  const helper = read('lib/masterSaasSessionAuth.ts');
+  assert.ok(helper.includes('getRequestAuthUser'), 'helper sessão');
+  assert.ok(helper.includes('assertSuperAdmin'), 'helper SUPER_ADMIN');
   console.log('OK testRouteGuards');
 }
 

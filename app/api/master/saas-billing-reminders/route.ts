@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server';
-import { assertSuperAdmin, createServiceSupabase } from '@/lib/apiSuperAdmin';
+import { createServiceSupabase } from '@/lib/apiSuperAdmin';
 import { getSaasBillingReminderStats } from '@/lib/saasBillingReminders';
 import { isSaasBillingEmailConfigured } from '@/lib/saasBillingReminderEmail';
 import { isSaasBillingWhatsAppConfigured } from '@/lib/saasBillingReminderWhatsApp';
 import { createMasterApiPerfTracker } from '@/lib/masterApiPerfLog';
+import { requireMasterSuperAdminSession } from '@/lib/masterSaasSessionAuth';
 
 export const runtime = 'nodejs';
 
@@ -16,13 +17,12 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: configError }, { status: 500 });
   }
 
-  const { searchParams } = new URL(request.url);
-  const auth = await perf.timeSupabase('auth.assertSuperAdmin', () =>
-    assertSuperAdmin(supabaseAdmin, searchParams.get('userId')),
+  const session = await perf.timeSupabase('auth.requireMasterSuperAdminSession', () =>
+    requireMasterSuperAdminSession(request, supabaseAdmin),
   );
-  if (!auth.ok) {
+  if (!session.ok) {
     perf.finish();
-    return NextResponse.json({ error: auth.error }, { status: 403 });
+    return session.response;
   }
 
   try {

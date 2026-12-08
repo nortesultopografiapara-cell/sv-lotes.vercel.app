@@ -1,5 +1,5 @@
 /**
- * TEMPORÁRIO (Fase 03) — diagnóstico GET-only Asaas da plataforma.
+ * TEMPORÁRIO (Fase 03/05) — diagnóstico GET-only Asaas da plataforma.
  * Remover após concluir o diagnóstico operacional.
  *
  * Allowlist de actions: config | december_charges | customer
@@ -7,7 +7,7 @@
  */
 
 import { NextResponse } from 'next/server';
-import { assertSuperAdmin, createServiceSupabase } from '@/lib/apiSuperAdmin';
+import { createServiceSupabase } from '@/lib/apiSuperAdmin';
 import {
   formatApiErrorLogPayload,
   formatApiErrorMessage,
@@ -20,7 +20,7 @@ import {
   SAAS_ASAAS_DIAGNOSTIC_COMPANIES,
   SAAS_ASAAS_DIAGNOSTICS_TEMPORARY,
 } from '@/lib/master/saasAsaasDiagnostics';
-import { getRequestAuthUser } from '@/lib/supabase/server';
+import { requireMasterSuperAdminSession } from '@/lib/masterSaasSessionAuth';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -38,25 +38,9 @@ export async function GET(request: Request) {
     );
   }
 
-  const { user, configError: sessionError } = await getRequestAuthUser(request);
-  if (!user) {
-    return NextResponse.json(
-      {
-        error: formatApiErrorMessage(
-          sessionError,
-          'Sessão Master obrigatória para o diagnóstico.',
-        ),
-      },
-      { status: 401 },
-    );
-  }
-
-  const auth = await assertSuperAdmin(supabaseAdmin, user.id);
-  if (!auth.ok) {
-    return NextResponse.json(
-      { error: formatApiErrorMessage(auth.error, 'Permissão negada.') },
-      { status: 403 },
-    );
+  const session = await requireMasterSuperAdminSession(request, supabaseAdmin);
+  if (!session.ok) {
+    return session.response;
   }
 
   const { searchParams } = new URL(request.url);

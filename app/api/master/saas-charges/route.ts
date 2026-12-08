@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { assertSuperAdmin, createServiceSupabase } from '@/lib/apiSuperAdmin';
+import { createServiceSupabase } from '@/lib/apiSuperAdmin';
 import {
   cancelSaasCharge,
   createSaasPixCharge,
@@ -19,6 +19,7 @@ import {
   formatApiErrorLogPayload,
   formatApiErrorMessage,
 } from '@/lib/formatApiErrorMessage';
+import { requireMasterSuperAdminSession } from '@/lib/masterSaasSessionAuth';
 
 export const runtime = 'nodejs';
 
@@ -34,15 +35,15 @@ export async function GET(request: Request) {
     );
   }
 
-  const { searchParams } = new URL(request.url);
-  const userId = searchParams.get('userId');
-  const auth = await perf.timeSupabase('auth.assertSuperAdmin', () =>
-    assertSuperAdmin(supabaseAdmin, userId),
+  const session = await perf.timeSupabase('auth.requireMasterSuperAdminSession', () =>
+    requireMasterSuperAdminSession(request, supabaseAdmin),
   );
-  if (!auth.ok) {
+  if (!session.ok) {
     perf.finish();
-    return NextResponse.json({ error: auth.error }, { status: 403 });
+    return session.response;
   }
+
+  const { searchParams } = new URL(request.url);
 
   try {
     const charges = await perf.timeSupabase(
@@ -84,13 +85,11 @@ export async function POST(request: Request) {
 
   try {
     const body = await request.json();
-    const auth = await assertSuperAdmin(supabaseAdmin, body.userId);
-    if (!auth.ok) {
-      return NextResponse.json(
-        { error: formatApiErrorMessage(auth.error, 'Permissão negada.') },
-        { status: 403 },
-      );
+    const session = await requireMasterSuperAdminSession(request, supabaseAdmin, { body });
+    if (!session.ok) {
+      return session.response;
     }
+    const actorUserId = session.userId;
 
     const action = String(body.action || 'generate').trim();
     const chargeId = String(body.chargeId || '').trim();
@@ -99,7 +98,7 @@ export async function POST(request: Request) {
       if (!chargeId) {
         return NextResponse.json({ error: 'chargeId obrigatório.' }, { status: 400 });
       }
-      const charge = await cancelSaasCharge(supabaseAdmin, chargeId, body.userId);
+      const charge = await cancelSaasCharge(supabaseAdmin, chargeId, actorUserId);
       return NextResponse.json({ success: true, charge });
     }
 
@@ -110,7 +109,7 @@ export async function POST(request: Request) {
       const result = await deleteCancelledSaasCharge(
         supabaseAdmin,
         chargeId,
-        body.userId,
+        actorUserId,
       );
       return NextResponse.json({ success: true, ...result });
     }
@@ -128,7 +127,7 @@ export async function POST(request: Request) {
       const result = await syncSaasChargeStatusFromAsaas(
         supabaseAdmin,
         chargeId,
-        body.userId,
+        actorUserId,
       );
       return NextResponse.json({
         success: true,
@@ -163,7 +162,7 @@ export async function POST(request: Request) {
         chargeId: chargeId || undefined,
         companyId: String(body.companyId || '').trim() || undefined,
         limit: body.limit ? Number(body.limit) : undefined,
-        actorUserId: body.userId,
+        actorUserId,
       });
       return NextResponse.json({ success: true, ...result });
     }
@@ -200,7 +199,7 @@ export async function POST(request: Request) {
       referenceMonth: body.referenceMonth || undefined,
       dueDate: body.dueDate || undefined,
       notes: body.notes || null,
-      actorUserId: body.userId,
+      actorUserId,
       billingType: String(body.billingType || 'PIX').toUpperCase() === 'BOLETO' ? 'BOLETO' : 'PIX',
     });
 

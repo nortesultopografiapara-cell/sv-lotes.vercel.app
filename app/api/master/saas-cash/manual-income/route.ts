@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server';
-import { assertSuperAdmin, createServiceSupabase } from '@/lib/apiSuperAdmin';
+import { createServiceSupabase } from '@/lib/apiSuperAdmin';
 import {
   createExtraordinarySaasIncome,
   updateExtraordinarySaasIncome,
 } from '@/lib/saasCashMovements';
+import { requireMasterSuperAdminSession } from '@/lib/masterSaasSessionAuth';
 
 export const runtime = 'nodejs';
 
@@ -15,10 +16,11 @@ export async function POST(request: Request) {
 
   try {
     const body = await request.json();
-    const auth = await assertSuperAdmin(supabaseAdmin, body.userId);
-    if (!auth.ok) {
-      return NextResponse.json({ error: auth.error }, { status: 403 });
+    const session = await requireMasterSuperAdminSession(request, supabaseAdmin, { body });
+    if (!session.ok) {
+      return session.response;
     }
+    const actorUserId = session.userId;
 
     const result = await createExtraordinarySaasIncome(supabaseAdmin, {
       amount: Number(body.amount),
@@ -31,7 +33,7 @@ export async function POST(request: Request) {
       clientName: body.clientName || body.client_name || null,
       paymentMethod: body.paymentMethod || body.payment_method || null,
       notes: body.notes || null,
-      createdBy: body.userId ? String(body.userId) : null,
+      createdBy: actorUserId,
     });
 
     return NextResponse.json(
@@ -63,10 +65,11 @@ export async function PATCH(request: Request) {
 
   try {
     const body = await request.json();
-    const auth = await assertSuperAdmin(supabaseAdmin, body.userId);
-    if (!auth.ok) {
-      return NextResponse.json({ error: auth.error }, { status: 403 });
+    const session = await requireMasterSuperAdminSession(request, supabaseAdmin, { body });
+    if (!session.ok) {
+      return session.response;
     }
+    const actorUserId = session.userId;
 
     const movement = await updateExtraordinarySaasIncome(supabaseAdmin, {
       id: String(body.id || body.movementId || ''),
@@ -85,7 +88,7 @@ export async function PATCH(request: Request) {
         body.movementDate !== undefined || body.movement_date !== undefined
           ? String(body.movementDate || body.movement_date || '')
           : undefined,
-      updatedBy: body.userId ? String(body.userId) : null,
+      updatedBy: actorUserId,
     });
 
     return NextResponse.json({ success: true, movement });

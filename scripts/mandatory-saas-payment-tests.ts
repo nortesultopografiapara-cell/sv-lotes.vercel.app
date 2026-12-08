@@ -1740,7 +1740,7 @@ async function testSaasWhatsAppTestButton() {
   );
 
   const apiRoute = read('app/api/master/saas-whatsapp-test/route.ts');
-  assert(apiRoute.includes('assertSuperAdmin'), 'api teste whatsapp super admin');
+  assert(apiRoute.includes('requireMasterSuperAdminSession'), 'api teste whatsapp sessão Master');
   assert(apiRoute.includes('sendSaasWhatsAppTest'), 'api usa serviço teste');
   assert(apiRoute.includes('getZapiConfigStatus'), 'api diagnostico z-api');
 

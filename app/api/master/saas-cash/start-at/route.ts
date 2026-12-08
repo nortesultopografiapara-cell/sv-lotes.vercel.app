@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { assertSuperAdmin, createServiceSupabase } from '@/lib/apiSuperAdmin';
+import { createServiceSupabase } from '@/lib/apiSuperAdmin';
 import {
   getSaasCashStartAt,
   parseSaasCashStartAtInput,
@@ -7,6 +7,7 @@ import {
 } from '@/lib/saasFinanceSettings';
 import { loadSaasCashView, reprocessSaasCashForPaidCharges } from '@/lib/saasCashMovements';
 import { createMasterApiPerfTracker } from '@/lib/masterApiPerfLog';
+import { requireMasterSuperAdminSession } from '@/lib/masterSaasSessionAuth';
 
 export const runtime = 'nodejs';
 export const maxDuration = 300;
@@ -19,10 +20,11 @@ export async function POST(request: Request) {
 
   try {
     const body = await request.json();
-    const auth = await assertSuperAdmin(supabaseAdmin, body.userId);
-    if (!auth.ok) {
-      return NextResponse.json({ error: auth.error }, { status: 403 });
+    const session = await requireMasterSuperAdminSession(request, supabaseAdmin, { body });
+    if (!session.ok) {
+      return session.response;
     }
+    const actorUserId = session.userId;
 
     const startAtIso = body.startAt
       ? parseSaasCashStartAtInput(String(body.startAt))
@@ -30,7 +32,7 @@ export async function POST(request: Request) {
 
     const cashStartAt = await setSaasCashStartAt(supabaseAdmin, {
       at: startAtIso,
-      userId: body.userId,
+      userId: actorUserId,
     });
 
     const shouldReprocess = body.reprocess === true;
@@ -50,7 +52,7 @@ export async function POST(request: Request) {
       fromDate,
       toDate,
       companyId: body.companyId || undefined,
-      createdBy: body.userId,
+      createdBy: actorUserId,
       cashStartAt,
       syncAsaas: shouldSyncAsaas,
     });
@@ -91,14 +93,12 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: configError }, { status: 500 });
   }
 
-  const { searchParams } = new URL(request.url);
-  const userId = searchParams.get('userId');
-  const auth = await perf.timeSupabase('auth.assertSuperAdmin', () =>
-    assertSuperAdmin(supabaseAdmin, userId),
+  const session = await perf.timeSupabase('auth.requireMasterSuperAdminSession', () =>
+    requireMasterSuperAdminSession(request, supabaseAdmin),
   );
-  if (!auth.ok) {
+  if (!session.ok) {
     perf.finish();
-    return NextResponse.json({ error: auth.error }, { status: 403 });
+    return session.response;
   }
 
   const cashStartAt = await perf.timeSupabase('lib.getSaasCashStartAt', () =>

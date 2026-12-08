@@ -3,6 +3,11 @@
  * nem credenciais. Usado por fetchJsonWithTimeout e painéis Master SaaS.
  */
 
+import {
+  isVercelFirewallForbiddenPayload,
+  vercelFirewallForbiddenUserMessage,
+} from '@/lib/vercelFirewallError';
+
 const SENSITIVE_KEY =
   /^(authorization|cookie|access_token|api[_-]?key|secret|password|token|service_role|anon[_-]?key)$/i;
 
@@ -92,6 +97,9 @@ export function formatApiErrorMessage(
   if (typeof input === 'string') {
     const trimmed = sanitizeText(input);
     if (!trimmed || trimmed === '[object Object]') return fallback;
+    if (isVercelFirewallForbiddenPayload(trimmed)) {
+      return vercelFirewallForbiddenUserMessage();
+    }
     return trimmed;
   }
 
@@ -101,8 +109,11 @@ export function formatApiErrorMessage(
 
   if (input instanceof Error) {
     const msg = sanitizeText(input.message || input.name || '');
-    if (msg && msg !== '[object Object]') return msg;
-    return fallback;
+    if (!msg || msg === '[object Object]') return fallback;
+    if (isVercelFirewallForbiddenPayload(msg)) {
+      return vercelFirewallForbiddenUserMessage();
+    }
+    return msg;
   }
 
   if (Array.isArray(input)) {
@@ -114,8 +125,20 @@ export function formatApiErrorMessage(
   }
 
   if (isPlainObject(input)) {
+    if (isVercelFirewallForbiddenPayload(input)) {
+      return vercelFirewallForbiddenUserMessage();
+    }
+    const nestedError = input.error;
+    if (isPlainObject(nestedError) && isVercelFirewallForbiddenPayload(nestedError)) {
+      return vercelFirewallForbiddenUserMessage();
+    }
     const picked = pickFromObject(input);
-    if (picked && picked !== '[object Object]') return picked;
+    if (picked && picked !== '[object Object]') {
+      if (isVercelFirewallForbiddenPayload(picked)) {
+        return vercelFirewallForbiddenUserMessage();
+      }
+      return picked;
+    }
 
     // Evita dump de objetos com chaves sensíveis
     const safeEntries = Object.entries(input)

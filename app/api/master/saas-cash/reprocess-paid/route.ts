@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
-import { assertSuperAdmin, createServiceSupabase } from '@/lib/apiSuperAdmin';
+import { createServiceSupabase } from '@/lib/apiSuperAdmin';
 import { getSaasCashStartAt } from '@/lib/saasFinanceSettings';
 import { loadSaasCashView, reprocessSaasCashForPaidCharges } from '@/lib/saasCashMovements';
+import { requireMasterSuperAdminSession } from '@/lib/masterSaasSessionAuth';
 
 export const runtime = 'nodejs';
 export const maxDuration = 300;
@@ -14,10 +15,11 @@ export async function POST(request: Request) {
 
   try {
     const body = await request.json();
-    const auth = await assertSuperAdmin(supabaseAdmin, body.userId);
-    if (!auth.ok) {
-      return NextResponse.json({ error: auth.error }, { status: 403 });
+    const session = await requireMasterSuperAdminSession(request, supabaseAdmin, { body });
+    if (!session.ok) {
+      return session.response;
     }
+    const actorUserId = session.userId;
 
     const fromDate = String(body.fromDate || '').split('T')[0] || undefined;
     const toDate = String(body.toDate || '').split('T')[0] || undefined;
@@ -27,7 +29,7 @@ export async function POST(request: Request) {
       fromDate,
       toDate,
       companyId: body.companyId || undefined,
-      createdBy: body.userId,
+      createdBy: actorUserId,
       cashStartAt,
       syncAsaas: body.syncAsaas !== false,
     });

@@ -1000,16 +1000,19 @@ function testSubscriptionsReceivedRevenueRespectsStartAt() {
 
 function testApiAndSecurity() {
   const api = read('app/api/master/saas-cash/route.ts');
-  assert(api.includes('assertSuperAdmin'), 'API super admin');
+  assert(api.includes('requireMasterSuperAdminSession'), 'API sessão Master');
   assert(api.includes('loadSaasCashView'), 'lista movimentos via view');
   assert(api.includes('getSaasCashStartAt'), 'GET respeita marco');
 
   const syncApi = read('app/api/master/saas-cash/sync-asaas/route.ts');
-  assert(syncApi.includes('assertSuperAdmin'), 'sync API super admin');
+  assert(syncApi.includes('requireMasterSuperAdminSession'), 'sync API sessão Master');
   assert(syncApi.includes('syncAsaasCashMovements'), 'sync handler');
   assert(syncApi.includes('getSaasCashStartAt'), 'sync respeita marco');
   assert(syncApi.includes('formatApiErrorMessage'), 'sync formata erro estruturado');
   assert(syncApi.includes('[saas-cash-sync-asaas]'), 'sync log sanitizado');
+  const sessionHelper = read('lib/masterSaasSessionAuth.ts');
+  assert(sessionHelper.includes('assertSuperAdmin'), 'helper exige SUPER_ADMIN');
+  assert(sessionHelper.includes('getRequestAuthUser'), 'helper usa sessão');
 
   const cashPanel = read('components/master/saas/SaasCashPanel.tsx');
   assert(cashPanel.includes('formatApiErrorMessage'), 'painel caixa formata erro');
@@ -1039,7 +1042,7 @@ function testApiAndSecurity() {
   assert(syncLib.includes('periodTransfer'), 'summary periodTransfer');
 
   const startAtApi = read('app/api/master/saas-cash/start-at/route.ts');
-  assert(startAtApi.includes('assertSuperAdmin'), 'start-at super admin');
+  assert(startAtApi.includes('requireMasterSuperAdminSession'), 'start-at sessão Master');
   assert(startAtApi.includes('setSaasCashStartAt'), 'start-at salva marco');
 
   const exportLib = read('lib/saasCashExport.ts');
