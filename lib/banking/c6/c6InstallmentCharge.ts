@@ -893,21 +893,24 @@ async function loadBolepixV2Reference(
   // Recuperação: tentativa 2+ SUCCEEDED com reserva antiga ainda FAILED.
   const attempt = await admin
     .from('c6_bolepix_attempts')
-    .select('external_reference_id, status, c6_charge_id, integration_id')
+    .select('external_reference_id, status, c6_charge_id, integration_id, attempt_number')
     .eq('company_id', companyId)
     .eq('finance_receipt_id', installmentId)
-    .eq('status', 'SUCCEEDED')
-    .order('attempt_number', { ascending: false })
-    .limit(1)
-    .maybeSingle();
+    .eq('status', 'SUCCEEDED');
   if (attempt.error) {
     const message = String(attempt.error.message || '');
     if (/c6_bolepix_attempts|does not exist|schema cache|Could not find the table/i.test(message)) return null;
     throw new Error('Não foi possível verificar a tentativa Bolepix.');
   }
-  const attemptRef = clean(attempt.data?.external_reference_id);
-  const attemptIntegration = clean(attempt.data?.integration_id) || clean(data?.integration_id);
-  if (!attemptRef || !clean(attempt.data?.c6_charge_id) || !attemptIntegration) return null;
+  const rows = Array.isArray(attempt.data) ? attempt.data : [];
+  const latest = rows
+    .slice()
+    .sort((a, b) => Number((b as { attempt_number?: number }).attempt_number || 0) - Number((a as { attempt_number?: number }).attempt_number || 0))[0] as
+    | { external_reference_id?: string; c6_charge_id?: string; integration_id?: string }
+    | undefined;
+  const attemptRef = clean(latest?.external_reference_id);
+  const attemptIntegration = clean(latest?.integration_id) || clean(data?.integration_id);
+  if (!attemptRef || !clean(latest?.c6_charge_id) || !attemptIntegration) return null;
   if (environment !== 'SANDBOX' && environment !== 'PRODUCTION') return null;
   return {
     reference: attemptRef,
@@ -1005,9 +1008,16 @@ export async function consultC6BolepixSituation(
     .eq('finance_receipt_id', installmentId)
     .maybeSingle();
   if (error) throw new Error('Não foi possível verificar a reserva Bolepix.');
-  const reference = clean(reservation?.external_reference_id);
+  let reference = clean(reservation?.external_reference_id);
   const environment = clean(reservation?.environment).toUpperCase();
-  const integrationId = clean(reservation?.integration_id);
+  let integrationId = clean(reservation?.integration_id);
+  if (clean(reservation?.status).toUpperCase() !== 'SUCCEEDED') {
+    const owned = await loadBolepixV2Reference(admin, companyId, installmentId);
+    if (owned) {
+      reference = owned.reference;
+      integrationId = owned.integrationId;
+    }
+  }
   if (!reservation || !reference || (environment !== 'SANDBOX' && environment !== 'PRODUCTION')) {
     throw new Error('Parcela sem reserva Bolepix desta empresa.');
   }
