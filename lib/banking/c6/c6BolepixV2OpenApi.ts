@@ -117,13 +117,22 @@ export const C6_BOLEPIX_V2_HOMOLOG_017_RECEIPT_ID =
   '567dd13c-7b2a-4067-a238-8b08181c5752' as const;
 
 /**
- * Durante o teste final do webhook, a baixa financeira só pode nascer do receptor V2.
- * Consulta GET e sweep não liquidam mesmo com settle=true.
+ * Bloqueia liquidação por consulta administrativa/GET.
+ * Webhook (principal) e sweep (recuperação) continuam autorizados via settlementSource.
  */
-export const C6_BOLEPIX_V2_WEBHOOK_ONLY_SETTLEMENT = true as const;
+export const C6_BOLEPIX_V2_BLOCK_QUERY_SETTLEMENT = true as const;
 
-/** Sweep allowlist desligado enquanto o teste comprova origem webhook. */
+/** @deprecated Use C6_BOLEPIX_V2_BLOCK_QUERY_SETTLEMENT. Mantido para testes existentes. */
+export const C6_BOLEPIX_V2_WEBHOOK_ONLY_SETTLEMENT = C6_BOLEPIX_V2_BLOCK_QUERY_SETTLEMENT;
+
+/**
+ * Sweep allowlist / cron de recuperação.
+ * false = preparado, mas não habilitado em Production nesta etapa.
+ */
 export const C6_BOLEPIX_V2_ALLOWLIST_SWEEP_ENABLED = false as const;
+
+/** Intervalo-alvo do cron de recuperação (minutos). Não cadastrado em vercel.json enquanto o flag estiver false. */
+export const C6_BOLEPIX_V2_SWEEP_INTERVAL_MINUTES = 5 as const;
 
 /**
  * Pix EMV oficial do create HTTP 201 do contrato 017 (evidência de homologação).

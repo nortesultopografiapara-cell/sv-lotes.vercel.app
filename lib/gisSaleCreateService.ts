@@ -658,6 +658,10 @@ export async function executeGisSaleCreate(
       splitPersist.downPaymentOverride ?? parseCurrencyBRLNumber(customerData.down_payment),
     installments_count: instCount,
     installment_correction_type: installmentCorrectionType,
+    first_installment_due_date:
+      String(customerData.first_installment_due_date || '').trim().slice(0, 10) || null,
+    down_payment_due_date:
+      String(customerData.down_payment_due_date || '').trim().slice(0, 10) || null,
     status: 'ACTIVE',
     signal_contract_value: splitPersist.signalContractValue,
     signal_paid_at_sale: splitPersist.signalPaidAtSale,

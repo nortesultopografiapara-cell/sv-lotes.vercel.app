@@ -786,8 +786,10 @@ async function main() {
   assert(openApi.C6_BOLEPIX_V2_RELEASED_RECEIPTS[0].receiptId === openApi.C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER, 'allowlist aponta ao recebível de homologação');
   assert(openApi.C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER === 'aa35f316-d8bc-4efc-ba09-bebad1684782', 'UUID real Mundo Novo LT91 webhook final');
   assert(openApi.C6_BOLEPIX_V2_HOMOLOG_017_RECEIPT_ID === '567dd13c-7b2a-4067-a238-8b08181c5752', 'UUID 017 preservado para restauração EMV');
-  assert(openApi.C6_BOLEPIX_V2_WEBHOOK_ONLY_SETTLEMENT === true, 'baixa só via webhook no teste final');
-  assert(openApi.C6_BOLEPIX_V2_ALLOWLIST_SWEEP_ENABLED === false, 'sweep desligado no teste final');
+  assert(openApi.C6_BOLEPIX_V2_BLOCK_QUERY_SETTLEMENT === true, 'consulta GET não liquida');
+  assert(openApi.C6_BOLEPIX_V2_WEBHOOK_ONLY_SETTLEMENT === true, 'alias legado do bloqueio de consulta');
+  assert(openApi.C6_BOLEPIX_V2_ALLOWLIST_SWEEP_ENABLED === false, 'sweep desligado até autorização');
+  assert(openApi.C6_BOLEPIX_V2_SWEEP_INTERVAL_MINUTES === 5, 'intervalo-alvo do sweep é 5 minutos');
   assert(
     !openApi.isC6BolepixV2LiveReceipt(
       'f26f2331-1885-4ac6-8d0e-4131cc8a8014',
@@ -1888,7 +1890,7 @@ async function proveSituationConsult() {
   const page = fs.readFileSync(path.join(process.cwd(), 'components/charges/ChargesPageClient.tsx'), 'utf8');
   const actions = fs.readFileSync(path.join(process.cwd(), 'components/charges/ChargeInstallmentActions.tsx'), 'utf8');
   assert(route.includes("purpose === 'situation'") && route.includes('consultC6BolepixSituation'), 'a rota existente faz a consulta de situação');
-  assert(route.includes("purpose !== 'status'") && route.includes('settle'), 'purpose=status consulta sem baixa financeira');
+  assert(route.includes("purpose === 'settle'") && route.includes('settle'), 'somente purpose=settle liquida via consulta');
   const pdfRoute = fs.readFileSync(path.join(process.cwd(), 'app/api/banking/c6/charges/pdf/route.ts'), 'utf8');
   assert(pdfRoute.includes('bankHttpStatus') && pdfRoute.includes('diagnostic'), 'a rota de PDF expõe o diagnóstico do banco');
   assert(!pdfRoute.includes('status: 404') || pdfRoute.includes('bankHttpStatus'), 'a rota de PDF não mascara o erro do banco como 404 genérico');

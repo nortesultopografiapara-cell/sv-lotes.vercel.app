@@ -359,11 +359,13 @@ async function main() {
   });
   const consulted = await queryC6InstallmentBoleto(paid.admin as never, SETTLE_COMPANY, SETTLE_RECEIPT, {
     allowSimulatedHttp: true,
+    settle: true,
+    settlementSource: 'sweep',
     fetchFn: boletoFetch('paid', { n: 0, body: '' }) as never,
     authFetchFn: authFetch() as never,
     credentials: settleCreds,
   });
-  assert(consulted.slip?.status === 'PAID' && consulted.settlement?.paid === true, 'consulta paga baixa a parcela');
+  assert(consulted.slip?.status === 'PAID' && consulted.settlement?.paid === true, 'sweep/consulta autorizada baixa a parcela');
   assert(paid.tables.finance_receipts[0].status === 'pago', 'a parcela fica paga');
   assert(paid.tables.cash_movements.length === 1, 'há uma movimentação');
 
@@ -401,6 +403,8 @@ async function main() {
 
   const again = await queryC6InstallmentBoleto(paid.admin as never, SETTLE_COMPANY, SETTLE_RECEIPT, {
     allowSimulatedHttp: true,
+    settle: true,
+    settlementSource: 'sweep',
     fetchFn: boletoFetch('paid', { n: 0, body: '' }) as never,
     authFetchFn: authFetch() as never,
     credentials: settleCreds,
@@ -424,6 +428,8 @@ async function main() {
   });
   const diverged = await queryC6InstallmentBoleto(divergent.admin as never, SETTLE_COMPANY, SETTLE_RECEIPT, {
     allowSimulatedHttp: true,
+    settle: true,
+    settlementSource: 'sweep',
     fetchFn: boletoFetch('divergent', { n: 0, body: '' }) as never,
     authFetchFn: authFetch() as never,
     credentials: settleCreds,

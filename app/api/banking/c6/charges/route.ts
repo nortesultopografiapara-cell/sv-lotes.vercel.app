@@ -66,10 +66,11 @@ export async function GET(request: Request) {
       const result = await consultC6BolepixSituation(auth.admin, auth.tenantId, installmentId);
       return NextResponse.json(result);
     }
-    // status = consulta bancária sem baixa financeira (necessário para V1 PAID / auditoria).
-    const settle = purpose !== 'status';
+    // status/situation/default = consulta sem baixa. Liquidação automática fica no webhook/sweep.
+    const settle = purpose === 'settle';
     const result = await queryC6InstallmentBoleto(auth.admin, auth.tenantId, installmentId, {
       settle,
+      settlementSource: settle ? 'query' : undefined,
     });
     return NextResponse.json(result);
   } catch (error) {

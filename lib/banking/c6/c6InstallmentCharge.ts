@@ -37,7 +37,7 @@ import {
 import {
   C6_BOLEPIX_PREPARED_EMISSION_HELD,
   C6_BOLEPIX_PREPARED_HOLD_MESSAGE,
-  C6_BOLEPIX_V2_WEBHOOK_ONLY_SETTLEMENT,
+  C6_BOLEPIX_V2_BLOCK_QUERY_SETTLEMENT,
   isC6BolepixV2ArchivedReceipt,
   isC6BolepixV2BlockedReference,
   isC6BolepixV2HomologBankSlipOnly,
@@ -109,14 +109,19 @@ export type C6InstallmentChargeOptions = {
   authorizedByUserId?: string;
   /** false = consulta bancária sem settleC6PaidSlip (auditoria / purpose=status). */
   settle?: boolean;
-  /** Origem da liquidação. Com WEBHOOK_ONLY, só `webhook` pode baixar. */
+  /**
+   * Origem da liquidação.
+   * Com BLOCK_QUERY_SETTLEMENT: só `webhook` (principal) ou `sweep` (recuperação).
+   */
   settlementSource?: 'webhook' | 'query' | 'sweep';
 };
 
 function resolveC6QuerySettleAllowed(options?: C6InstallmentChargeOptions): boolean {
   if (options?.settle === false) return false;
-  if (C6_BOLEPIX_V2_WEBHOOK_ONLY_SETTLEMENT) {
-    return options?.settlementSource === 'webhook';
+  if (C6_BOLEPIX_V2_BLOCK_QUERY_SETTLEMENT) {
+    return (
+      options?.settlementSource === 'webhook' || options?.settlementSource === 'sweep'
+    );
   }
   return options?.settle !== false;
 }

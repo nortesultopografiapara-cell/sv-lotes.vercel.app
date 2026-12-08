@@ -34,6 +34,31 @@ export type SaleFinancePayloadOptions = {
   financialAccountId?: string | null;
 };
 
+function dayOrEmpty(value: unknown): string {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  return raw.slice(0, 10);
+}
+
+/**
+ * Data de vencimento da parcela única.
+ * Pagamento único futuro deve respeitar first_installment_due_date quando informado.
+ */
+export function resolveSinglePaymentDueDate(input: {
+  isSingleFuture: boolean;
+  firstInstallmentDueDate?: unknown;
+  downPaymentDueDate?: unknown;
+  todayIso?: string;
+}): string {
+  const first = dayOrEmpty(input.firstInstallmentDueDate);
+  const down = dayOrEmpty(input.downPaymentDueDate);
+  const today = dayOrEmpty(input.todayIso) || new Date().toISOString().split('T')[0];
+  if (input.isSingleFuture) {
+    return first || down || today;
+  }
+  return down || first || today;
+}
+
 export type FinanceReceiptRow = {
   id: string;
   status?: string | null;
@@ -367,8 +392,15 @@ export function buildSaleEditFinancePayloads(
 
   if (paymentMode.isImmediateCash || paymentMode.isSingleFuture) {
     // Pagamento único futuro: sempre pendente (nunca quita na assinatura).
+    // Vencimento: prioriza a data contratual informada (first_installment_due_date),
+    // depois down_payment_due_date; só então usa o dia corrente.
     const markPaid =
       paymentMode.isImmediateCash && Boolean(options?.cashInstallmentPaid);
+    const singleDue = resolveSinglePaymentDueDate({
+      isSingleFuture: paymentMode.isSingleFuture,
+      firstInstallmentDueDate: data.first_installment_due_date,
+      downPaymentDueDate: data.down_payment_due_date,
+    });
     financePayloads.push({
       tenant_id: tenantId,
       company_id: tenantId,
@@ -380,7 +412,7 @@ export function buildSaleEditFinancePayloads(
       ...financialAccountPatch,
       installment_number: 1,
       amount: fValue,
-      due_date: data.down_payment_due_date || new Date().toISOString().split('T')[0],
+      due_date: singleDue,
       status: markPaid ? 'pago' : 'pendente',
       paid_amount: markPaid ? fValue : 0,
       ...(markPaid
