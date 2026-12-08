@@ -724,6 +724,22 @@ export async function emitC6InstallmentBoleto(
       p_c6_charge_id: finished.chargeId,
       p_bank_diagnostic: null,
     });
+    // A RPC da tentativa não reescreve a reserva — sincroniza para consulta/PDF oficiais.
+    if (finished.status === 'SUCCEEDED' && finished.chargeId) {
+      await admin
+        .from('c6_bolepix_reservations')
+        .update({
+          status: 'SUCCEEDED',
+          external_reference_id: bolepixReference,
+          c6_charge_id: finished.chargeId,
+          last_http_status: created.httpStatus,
+          retry_allowed: false,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('company_id', companyId)
+        .eq('integration_id', integration.id)
+        .eq('finance_receipt_id', installmentId);
+    }
   } else {
     await admin.rpc('complete_c6_bolepix', {
       p_company_id: companyId,
@@ -735,7 +751,7 @@ export async function emitC6InstallmentBoleto(
       p_retry_allowed: finished.retryAllowed,
     });
   }
-  if (!preparedAttempt && finished.status === 'SUCCEEDED' && created.responseBody) {
+  if (finished.status === 'SUCCEEDED' && created.responseBody) {
     const official = officialC6BolepixFromResponse({
       companyId,
       integrationId: clean(integration.id),
@@ -753,29 +769,37 @@ export async function emitC6InstallmentBoleto(
       official.externalReferenceId &&
       ['CREATED', 'PAID', 'CANCELED', 'WAITING_CONFIRMATION'].includes(String(official.bankStatus || ''))
     ) {
-      await admin.from('c6_bolepix_official').insert({
-        reservation_id: reservationRow.data.id,
-        company_id: companyId,
-        integration_id: integration.id,
-        finance_receipt_id: installmentId,
-        c6_id: official.c6Id,
-        external_reference_id: official.externalReferenceId,
-        digitable_line: official.digitableLine,
-        bar_code: official.barCode,
-        our_number: official.ourNumber,
-        pix_copy_paste: official.pixCopyPaste,
-        pix_qr_image: official.pixQrImage,
-        pix_mime_type: official.pixMimeType,
-        pix_reference: official.pixReference,
-        pdf_path: official.pdfPath,
-        pdf_sha256: official.pdfSha256,
-        bank_status: official.bankStatus,
-        settlement_method: null,
-        billing_type: official.billingType,
-        billing_scheme: official.billingScheme,
-        amount: official.amount,
-        due_date: official.dueDate,
-      });
+      const existingOfficial = await admin
+        .from('c6_bolepix_official')
+        .select('id')
+        .eq('company_id', companyId)
+        .eq('finance_receipt_id', installmentId)
+        .maybeSingle();
+      if (!existingOfficial.data?.id) {
+        await admin.from('c6_bolepix_official').insert({
+          reservation_id: reservationRow.data.id,
+          company_id: companyId,
+          integration_id: integration.id,
+          finance_receipt_id: installmentId,
+          c6_id: official.c6Id,
+          external_reference_id: official.externalReferenceId,
+          digitable_line: official.digitableLine,
+          bar_code: official.barCode,
+          our_number: official.ourNumber,
+          pix_copy_paste: official.pixCopyPaste,
+          pix_qr_image: official.pixQrImage,
+          pix_mime_type: official.pixMimeType,
+          pix_reference: official.pixReference,
+          pdf_path: official.pdfPath,
+          pdf_sha256: official.pdfSha256,
+          bank_status: official.bankStatus,
+          settlement_method: null,
+          billing_type: official.billingType,
+          billing_scheme: official.billingScheme,
+          amount: official.amount,
+          due_date: official.dueDate,
+        });
+      }
     }
   }
   const stage = created.transportCode
@@ -859,12 +883,36 @@ async function loadBolepixV2Reference(
   }
   const reference = clean(data?.external_reference_id);
   const environment = clean(data?.environment).toUpperCase();
-  if (!reference || (environment !== 'SANDBOX' && environment !== 'PRODUCTION')) return null;
-  if (clean(data?.status).toUpperCase() !== 'SUCCEEDED') return null;
+  if (reference && (environment === 'SANDBOX' || environment === 'PRODUCTION') && clean(data?.status).toUpperCase() === 'SUCCEEDED') {
+    return {
+      reference,
+      environment: environment as BankEnvironment,
+      integrationId: clean(data?.integration_id),
+    };
+  }
+  // Recuperação: tentativa 2+ SUCCEEDED com reserva antiga ainda FAILED.
+  const attempt = await admin
+    .from('c6_bolepix_attempts')
+    .select('external_reference_id, status, c6_charge_id, integration_id')
+    .eq('company_id', companyId)
+    .eq('finance_receipt_id', installmentId)
+    .eq('status', 'SUCCEEDED')
+    .order('attempt_number', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (attempt.error) {
+    const message = String(attempt.error.message || '');
+    if (/c6_bolepix_attempts|does not exist|schema cache|Could not find the table/i.test(message)) return null;
+    throw new Error('Não foi possível verificar a tentativa Bolepix.');
+  }
+  const attemptRef = clean(attempt.data?.external_reference_id);
+  const attemptIntegration = clean(attempt.data?.integration_id) || clean(data?.integration_id);
+  if (!attemptRef || !clean(attempt.data?.c6_charge_id) || !attemptIntegration) return null;
+  if (environment !== 'SANDBOX' && environment !== 'PRODUCTION') return null;
   return {
-    reference,
+    reference: attemptRef,
     environment: environment as BankEnvironment,
-    integrationId: clean(data?.integration_id),
+    integrationId: attemptIntegration,
   };
 }
 
