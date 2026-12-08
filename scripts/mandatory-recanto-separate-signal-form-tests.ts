@@ -171,7 +171,7 @@ function main() {
   assert(modal.includes('if (separateSignalPreview.confirmBlocked)'), '12. submit interrompido');
   assert(modal.includes('Parcelar sinal separadamente das parcelas do lote'), '2. rótulo da opção');
   assert(modal.includes('preview.confirmBlocked'), '12. aviso distingue simulação e gravação');
-  assert(modal.includes('RECANTO_SEPARATE_SIGNAL_PERSIST_WARNING'), '12. confirmação avisa a gravação no Develop');
+  assert(modal.includes('RECANTO_SEPARATE_SIGNAL_PERSIST_WARNING'), '12. confirmação avisa persistência dos vencimentos');
   assert(modal.includes('RECANTO_SEPARATE_SIGNAL_SIMULATION_LABEL'), '12. simulação continua quando a gravação está bloqueada');
   const embeddedAlert = validateRecantoSaleSignalOnSubmit({
     separateActive: false,

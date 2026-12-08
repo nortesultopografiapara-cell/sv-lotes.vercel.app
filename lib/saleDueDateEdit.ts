@@ -101,6 +101,162 @@ function isSeparateSale(sale: Record<string, unknown> | null | undefined): boole
   return String(sale?.signal_schedule_mode || '').trim().toUpperCase() === 'SEPARATE';
 }
 
+function moneyNumber(value: unknown): number {
+  if (typeof value === 'string' && /[R$.,]/.test(value)) {
+    return Number(parseCurrencyBRLNumber(value));
+  }
+  return Number(value);
+}
+
+export type DueDateReceiptRef = {
+  id: string;
+  schedule_group?: string | null;
+  scheduleGroup?: string | null;
+  installment_number?: number | string | null;
+  amount?: number | string | null;
+  paid_amount?: number | string | null;
+  status?: string | null;
+  paid_at?: string | null;
+  due_date?: string | null;
+};
+
+/** Pagamento integral (não só residual/parcial). */
+export function isFullyPaidFinanceReceipt(row: {
+  status?: string | null;
+  paid_at?: string | null;
+  paid_amount?: number | string | null;
+  amount?: number | string | null;
+}): boolean {
+  if (!isPaidFinanceReceipt(row)) return false;
+  const amount = moneyNumber(row.amount);
+  const paidAmount = moneyNumber(row.paid_amount);
+  if (Number.isFinite(amount) && amount > 0.009) {
+    if (Number.isFinite(paidAmount) && paidAmount > 0.009) {
+      return paidAmount + 0.009 >= amount;
+    }
+    // status pago/paid_at sem paid_amount → trata o valor contratual como liquidado
+    return true;
+  }
+  return Number.isFinite(paidAmount) && paidAmount > 0.009;
+}
+
+export type PreservedPaidInitialSignalResolution =
+  | { status: 'none'; preservedIds: string[] }
+  | {
+      status: 'preserved';
+      preservedIds: string[];
+      receiptId: string;
+    }
+  | {
+      status: 'inconclusive';
+      preservedIds: string[];
+      reason: string;
+    };
+
+/**
+ * Identifica o recebível inicial do sinal/entrada já pago que pode ser preservado
+ * em edição due-only. Não usa apenas installment_number: exige natureza financeira
+ * (SIGNAL/entrada), pagamento integral e valor alinhado a signal_paid_at_sale.
+ * Ambiguidade → inconclusivo (fail-closed).
+ */
+export function resolvePreservedPaidInitialSignal(input: {
+  receipts: DueDateReceiptRef[];
+  sale: Record<string, unknown> | null | undefined;
+}): PreservedPaidInitialSignalResolution {
+  const sale = input.sale || {};
+  const separate = isSeparateSale(sale);
+  const expectedPaidAtSale = moneyNumber(sale.signal_paid_at_sale);
+  if (!Number.isFinite(expectedPaidAtSale) || expectedPaidAtSale <= 0.009) {
+    return { status: 'none', preservedIds: [] };
+  }
+
+  const active = (input.receipts || []).filter(
+    (row) => !/cancel/i.test(String(row.status || '')),
+  );
+
+  const candidates = active.filter((row) => {
+    if (!isFullyPaidFinanceReceipt(row)) return false;
+    const amount = moneyNumber(row.paid_amount ?? row.amount);
+    if (!sameMoney(amount, expectedPaidAtSale)) return false;
+    if (separate) {
+      if (!isSignalScheduleReceipt(row)) return false;
+      const number = Number(row.installment_number);
+      // Entrada/no ato do sinal separado: tipicamente 0; aceita <=0 se o valor bater.
+      return Number.isFinite(number) && number <= 0;
+    }
+    const number = Number(row.installment_number);
+    return Number.isFinite(number) && number <= 0;
+  });
+
+  if (candidates.length === 0) {
+    return { status: 'none', preservedIds: [] };
+  }
+
+  const numberedZero = candidates.filter(
+    (row) => Number(row.installment_number) === 0,
+  );
+  const chosen =
+    numberedZero.length === 1
+      ? numberedZero[0]
+      : candidates.length === 1
+        ? candidates[0]
+        : null;
+
+  if (!chosen) {
+    return {
+      status: 'inconclusive',
+      preservedIds: [],
+      reason:
+        'Há mais de um recebível pago compatível com o pagamento inicial do sinal. A alteração de vencimentos permanece bloqueada.',
+    };
+  }
+
+  // Confirmação adicional: se SEPARATE, precisa ser SIGNAL; se não, não pode ser LOT.
+  if (separate && !isSignalScheduleReceipt(chosen)) {
+    return {
+      status: 'inconclusive',
+      preservedIds: [],
+      reason:
+        'O pagamento inicial não pôde ser classificado de forma inequívoca como sinal separado.',
+    };
+  }
+  if (!separate && isLotScheduleReceipt(chosen)) {
+    return {
+      status: 'inconclusive',
+      preservedIds: [],
+      reason:
+        'O pagamento inicial não pôde ser classificado de forma inequívoca como entrada do sinal.',
+    };
+  }
+
+  return {
+    status: 'preserved',
+    preservedIds: [String(chosen.id)],
+    receiptId: String(chosen.id),
+  };
+}
+
+/** Pagamento total ou parcial (inclui residual pago sem status 'pago'). */
+export function hasBlockingPaymentOnReceipt(row: DueDateReceiptRef): boolean {
+  if (/cancel/i.test(String(row.status || ''))) return false;
+  if (isPaidFinanceReceipt(row)) return true;
+  const paidAmount = moneyNumber(row.paid_amount);
+  return Number.isFinite(paidAmount) && paidAmount > 0.009;
+}
+
+export function countBlockingPaidReceipts(
+  receipts: DueDateReceiptRef[],
+  preservedIds: ReadonlySet<string> | string[],
+): number {
+  const preserved = preservedIds instanceof Set
+    ? preservedIds
+    : new Set(preservedIds.map(String));
+  return (receipts || []).filter((row) => {
+    if (!hasBlockingPaymentOnReceipt(row)) return false;
+    return !preserved.has(String(row.id));
+  }).length;
+}
+
 export function isOpenBankChargeStatus(status: unknown): boolean {
   const raw = String(status || '').trim().toUpperCase();
   if (!raw) return true; // status vazio → fail-closed (trata como potencialmente aberto)
@@ -374,22 +530,11 @@ export function assessDueDateEditEligibility(input: {
   };
 }
 
-export type DueDateReceiptRef = {
-  id: string;
-  schedule_group?: string | null;
-  scheduleGroup?: string | null;
-  installment_number?: number | string | null;
-  amount?: number | string | null;
-  paid_amount?: number | string | null;
-  status?: string | null;
-  paid_at?: string | null;
-  due_date?: string | null;
-};
-
 export type DueDateReceiptUpdate = { id: string; due_date: string };
 
 /**
  * Planeja apenas UPDATEs de due_date. Sem delete/insert. Preserva UUIDs e valores.
+ * SIGNAL/entrada inicial pago (quando inequívoco) é preservado e não entra em updates.
  */
 export function planDueDateOnlyUpdates(input: {
   receipts: DueDateReceiptRef[];
@@ -398,10 +543,12 @@ export function planDueDateOnlyUpdates(input: {
   entryDueDate?: string | null;
   lotFirstDueDate?: string | null;
   separate: boolean;
+  sale?: Record<string, unknown> | null;
 }): {
   updates: DueDateReceiptUpdate[];
   salePatch: Record<string, string | null>;
   blocked: string | null;
+  preservedPaidInitialIds: string[];
 } {
   const updates: DueDateReceiptUpdate[] = [];
   const salePatch: Record<string, string | null> = {};
@@ -409,14 +556,29 @@ export function planDueDateOnlyUpdates(input: {
     (row) => !/cancel/i.test(String(row.status || '')),
   );
 
-  for (const row of active) {
-    if (isPaidFinanceReceipt(row)) {
-      return {
-        updates: [],
-        salePatch: {},
-        blocked: DUE_DATE_EDIT_PAID_BLOCKED_MESSAGE,
-      };
-    }
+  const preservedResolution = resolvePreservedPaidInitialSignal({
+    receipts: active,
+    sale: input.sale || {
+      signal_schedule_mode: input.separate ? 'SEPARATE' : null,
+    },
+  });
+  if (preservedResolution.status === 'inconclusive') {
+    return {
+      updates: [],
+      salePatch: {},
+      blocked: DUE_DATE_EDIT_INCONCLUSIVE_BLOCKED_MESSAGE,
+      preservedPaidInitialIds: [],
+    };
+  }
+  const preservedIds = new Set(preservedResolution.preservedIds);
+
+  if (countBlockingPaidReceipts(active, preservedIds) > 0) {
+    return {
+      updates: [],
+      salePatch: {},
+      blocked: DUE_DATE_EDIT_PAID_BLOCKED_MESSAGE,
+      preservedPaidInitialIds: [...preservedIds],
+    };
   }
 
   if (input.classification.signalDueChanged || input.classification.entryDueChanged) {
@@ -431,22 +593,36 @@ export function planDueDateOnlyUpdates(input: {
     if (input.separate && signalFirst) {
       salePatch.signal_first_due_date = signalFirst;
     }
-    if (entryDue) {
+    // Não derivar down_payment_due_date a partir do sinal futuro quando o
+    // pagamento inicial preservado permanece com a data original.
+    if (entryDue && input.classification.entryDueChanged) {
       salePatch.down_payment_due_date = entryDue;
     }
 
     for (const row of signalRows) {
+      const id = String(row.id);
+      if (preservedIds.has(id)) continue;
       const number = Number(row.installment_number);
       if (!Number.isFinite(number)) continue;
       let nextDue = '';
       if (number <= 0) {
+        // Entrada/sinal inicial aberto: só move se entryDue mudou e não está preservado.
+        if (!input.classification.entryDueChanged && input.separate) continue;
         nextDue = entryDue || signalFirst;
       } else if (signalFirst) {
         nextDue = addMonthsKeepingEndOfMonth(signalFirst, number - 1);
       }
       if (!nextDue) continue;
       if (day(row.due_date) === nextDue) continue;
-      updates.push({ id: String(row.id), due_date: nextDue });
+      if (hasBlockingPaymentOnReceipt(row)) {
+        return {
+          updates: [],
+          salePatch: {},
+          blocked: DUE_DATE_EDIT_PAID_BLOCKED_MESSAGE,
+          preservedPaidInitialIds: [...preservedIds],
+        };
+      }
+      updates.push({ id, due_date: nextDue });
     }
   }
 
@@ -456,6 +632,7 @@ export function planDueDateOnlyUpdates(input: {
       salePatch.first_installment_due_date = lotFirst;
     }
     const lotRows = active.filter((row) => {
+      if (preservedIds.has(String(row.id))) return false;
       if (input.separate) return isLotScheduleReceipt(row) && Number(row.installment_number) >= 1;
       return Number(row.installment_number) >= 1;
     });
@@ -466,6 +643,14 @@ export function planDueDateOnlyUpdates(input: {
     const baseNumber = sorted.length ? Number(sorted[0]!.installment_number) : 1;
     for (const row of sorted) {
       if (!lotFirst) continue;
+      if (hasBlockingPaymentOnReceipt(row)) {
+        return {
+          updates: [],
+          salePatch: {},
+          blocked: DUE_DATE_EDIT_PAID_BLOCKED_MESSAGE,
+          preservedPaidInitialIds: [...preservedIds],
+        };
+      }
       const number = Number(row.installment_number);
       const offset = Math.max(0, number - baseNumber);
       const nextDue = addMonthsKeepingEndOfMonth(lotFirst, offset);
@@ -479,10 +664,16 @@ export function planDueDateOnlyUpdates(input: {
       updates: [],
       salePatch: {},
       blocked: 'Nenhuma data de vencimento elegível foi alterada.',
+      preservedPaidInitialIds: [...preservedIds],
     };
   }
 
-  return { updates, salePatch, blocked: null };
+  return {
+    updates,
+    salePatch,
+    blocked: null,
+    preservedPaidInitialIds: [...preservedIds],
+  };
 }
 
 async function probeTableCharges(
@@ -529,11 +720,16 @@ async function probeTableCharges(
 
 export async function probeDueDateEditBankAndFinanceState(
   supabase: SupabaseClient,
-  input: { saleId: string; companyId: string },
+  input: {
+    saleId: string;
+    companyId: string;
+    sale?: Record<string, unknown> | null;
+  },
 ): Promise<{
   openCharges: number;
   cancelledCharges: number;
   paidReceipts: number;
+  preservedPaidInitialIds: string[];
   signedContract: boolean;
   inconclusive: boolean;
   providersChecked: string[];
@@ -544,6 +740,7 @@ export async function probeDueDateEditBankAndFinanceState(
   let openCharges = 0;
   let cancelledCharges = 0;
   let inconclusive = false;
+  let preservedPaidInitialIds: string[] = [];
 
   // bank_charges cobre Inter/C6/Asaas unificado quando presente
   for (const table of [
@@ -594,12 +791,25 @@ export async function probeDueDateEditBankAndFinanceState(
 
   const receipts = await supabase
     .from('finance_receipts')
-    .select('id, status, paid_at, paid_amount, amount, installment_number, schedule_group')
+    .select('id, status, paid_at, paid_amount, amount, installment_number, schedule_group, due_date')
     .eq('sale_id', saleId);
   if (receipts.error) {
     inconclusive = true;
   }
-  const paidReceipts = (receipts.data || []).filter((row) => isPaidFinanceReceipt(row)).length;
+  const receiptRows = (receipts.data || []) as DueDateReceiptRef[];
+  const preserved = resolvePreservedPaidInitialSignal({
+    receipts: receiptRows,
+    sale: input.sale || null,
+  });
+  if (preserved.status === 'inconclusive') {
+    inconclusive = true;
+  } else {
+    preservedPaidInitialIds = preserved.preservedIds;
+  }
+  const paidReceipts = countBlockingPaidReceipts(
+    receiptRows,
+    preservedPaidInitialIds,
+  );
 
   const contracts = await supabase
     .from('contracts')
@@ -616,6 +826,7 @@ export async function probeDueDateEditBankAndFinanceState(
     openCharges,
     cancelledCharges,
     paidReceipts,
+    preservedPaidInitialIds,
     signedContract,
     inconclusive,
     providersChecked,

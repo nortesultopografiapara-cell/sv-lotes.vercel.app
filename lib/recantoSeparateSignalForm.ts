@@ -25,7 +25,7 @@ export const RECANTO_SEPARATE_SIGNAL_SIMULATION_LABEL =
   'Simulação — estes valores não são gravados.';
 
 export const RECANTO_SEPARATE_SIGNAL_PERSIST_WARNING =
-  'Confirmar a venda grava estes registros no Supabase Develop.';
+  'Ao salvar, os vencimentos serão registrados conforme o cronograma apresentado.';
 
 export type RecantoSeparateSignalFormInput = {
   contractModel: unknown;

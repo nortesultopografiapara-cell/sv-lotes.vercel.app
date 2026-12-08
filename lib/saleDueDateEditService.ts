@@ -108,6 +108,7 @@ export async function applySaleDueDateEdit(
   const probe = await probeDueDateEditBankAndFinanceState(admin, {
     saleId,
     companyId: tenantId,
+    sale: saleBefore,
   });
   const eligibility = assessDueDateEditEligibility({
     classification,
@@ -149,15 +150,23 @@ export async function applySaleDueDateEdit(
     entryDueDate: String(input.form.down_payment_due_date || ''),
     lotFirstDueDate: String(input.form.first_installment_due_date || ''),
     separate: isSeparateSale(saleBefore),
+    sale: saleBefore,
   });
   if (plan.blocked) {
-    throw new SaleDueDateEditError(plan.blocked, 'PLAN_BLOCKED', 400);
+    throw new SaleDueDateEditError(
+      plan.blocked,
+      plan.blocked === DUE_DATE_EDIT_INCONCLUSIVE_BLOCKED_MESSAGE
+        ? 'INCONCLUSIVE'
+        : 'PLAN_BLOCKED',
+      plan.blocked === DUE_DATE_EDIT_INCONCLUSIVE_BLOCKED_MESSAGE ? 409 : 400,
+    );
   }
 
   // Rechecagem imediata (concorrência).
   const probe2 = await probeDueDateEditBankAndFinanceState(admin, {
     saleId,
     companyId: tenantId,
+    sale: saleBefore,
   });
   const eligibility2 = assessDueDateEditEligibility({
     classification,
@@ -172,6 +181,19 @@ export async function applySaleDueDateEdit(
     throw new SaleDueDateEditError(
       eligibility2.blockedReason || DUE_DATE_EDIT_INCONCLUSIVE_BLOCKED_MESSAGE,
       String(eligibility2.code || 'blocked').toUpperCase(),
+      409,
+    );
+  }
+
+  // Defesa: nenhum UUID preservado pode entrar no payload de update.
+  if (
+    plan.updates.some((row) =>
+      plan.preservedPaidInitialIds.includes(String(row.id)),
+    )
+  ) {
+    throw new SaleDueDateEditError(
+      DUE_DATE_EDIT_INCONCLUSIVE_BLOCKED_MESSAGE,
+      'PRESERVED_PAID_IN_UPDATES',
       409,
     );
   }

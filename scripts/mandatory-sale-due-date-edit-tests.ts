@@ -10,15 +10,20 @@ import {
   classifyDueDateOnlyEdit,
   DUE_DATE_EDIT_CHARGES_BLOCKED_MESSAGE,
   DUE_DATE_EDIT_CROSS_SCHEDULE_CONFIRM_MESSAGE,
+  DUE_DATE_EDIT_INCONCLUSIVE_BLOCKED_MESSAGE,
   DUE_DATE_EDIT_NOT_DUE_ONLY_MESSAGE,
   DUE_DATE_EDIT_PAID_BLOCKED_MESSAGE,
   DUE_DATE_EDIT_SIGNED_BLOCKED_MESSAGE,
   DUE_DATE_EDIT_SUCCESS_REGENERATE_PROMPT,
+  countBlockingPaidReceipts,
   isCancelledBankChargeStatus,
+  isFullyPaidFinanceReceipt,
   isOpenBankChargeStatus,
   planDueDateOnlyUpdates,
+  resolvePreservedPaidInitialSignal,
   applyEligibleDueDateEdit,
 } from '../lib/saleDueDateEdit';
+import { RECANTO_SEPARATE_SIGNAL_PERSIST_WARNING } from '../lib/recantoSeparateSignalForm';
 import { addMonthsKeepingEndOfMonth } from '../lib/recantoBrokerageInstallments';
 import { contractReplacementBlocked } from '../lib/contractVersionSwap';
 import { DUE_DATE_EDIT_USE_API_MESSAGE } from '../lib/saleEdit';
@@ -498,6 +503,224 @@ const root = process.cwd();
   const saleEdit = fs.readFileSync(path.join(root, 'lib/saleEdit.ts'), 'utf8');
   assert.match(saleEdit, /apply_sale_edit_finance/);
   pass('23 legacy finance RPC privileges preserved');
+}
+
+// 24) SIGNAL #0 pago preservado — planos futuros atualizam; LOT intacto
+{
+  const sale = {
+    signal_schedule_mode: 'SEPARATE',
+    signal_paid_at_sale: 1500,
+    signal_first_due_date: '2026-12-10',
+    first_installment_due_date: '2027-03-25',
+  };
+  const receipts = [
+    {
+      id: 'sig-0',
+      schedule_group: 'SIGNAL',
+      installment_number: 0,
+      amount: 1500,
+      paid_amount: 1500,
+      status: 'pago',
+      paid_at: '2026-12-05',
+      due_date: '2026-12-05',
+    },
+    {
+      id: 'sig-1',
+      schedule_group: 'SIGNAL',
+      installment_number: 1,
+      amount: 666.67,
+      status: 'pendente',
+      due_date: '2026-12-10',
+    },
+    {
+      id: 'sig-2',
+      schedule_group: 'SIGNAL',
+      installment_number: 2,
+      amount: 666.67,
+      status: 'pendente',
+      due_date: '2027-01-10',
+    },
+    {
+      id: 'sig-3',
+      schedule_group: 'SIGNAL',
+      installment_number: 3,
+      amount: 666.66,
+      status: 'pendente',
+      due_date: '2027-02-10',
+    },
+    {
+      id: 'lot-1',
+      schedule_group: 'LOT',
+      installment_number: 1,
+      amount: 500,
+      status: 'pendente',
+      due_date: '2027-03-25',
+    },
+  ];
+  const preserved = resolvePreservedPaidInitialSignal({ receipts, sale });
+  assert.equal(preserved.status, 'preserved');
+  assert.deepEqual(preserved.preservedIds, ['sig-0']);
+  assert.equal(countBlockingPaidReceipts(receipts, preserved.preservedIds), 0);
+  assert.equal(isFullyPaidFinanceReceipt(receipts[0]!), true);
+
+  const classification = classifyDueDateOnlyEdit({
+    saleBefore: sale,
+    form: { ...sale, signal_first_due_date: '2026-12-18' },
+  });
+  assert.equal(classification.isDueDateOnly, true);
+  assert.equal(classification.signalDueChanged, true);
+  assert.equal(classification.lotDueChanged, false);
+
+  const plan = planDueDateOnlyUpdates({
+    receipts,
+    classification,
+    signalFirstDueDate: '2026-12-18',
+    separate: true,
+    sale,
+  });
+  assert.equal(plan.blocked, null);
+  assert.deepEqual(plan.preservedPaidInitialIds, ['sig-0']);
+  assert.ok(!plan.updates.some((row) => row.id === 'sig-0'));
+  assert.deepEqual(
+    plan.updates.map((row) => row.id).sort(),
+    ['sig-1', 'sig-2', 'sig-3'],
+  );
+  assert.equal(plan.updates.find((r) => r.id === 'sig-1')?.due_date, '2026-12-18');
+  assert.equal(
+    plan.updates.find((r) => r.id === 'sig-2')?.due_date,
+    addMonthsKeepingEndOfMonth('2026-12-18', 1),
+  );
+  assert.equal(
+    plan.updates.find((r) => r.id === 'sig-3')?.due_date,
+    addMonthsKeepingEndOfMonth('2026-12-18', 2),
+  );
+  assert.ok(!plan.updates.some((row) => row.id === 'lot-1'));
+  assert.equal(plan.salePatch.signal_first_due_date, '2026-12-18');
+  assert.equal(plan.salePatch.down_payment_due_date, undefined);
+  pass('24 preserve paid SIGNAL#0 + cascade future SIGNAL only');
+}
+
+// 25) Parcial na selecionada / futuro pago / ambíguo → bloqueio
+{
+  const sale = {
+    signal_schedule_mode: 'SEPARATE',
+    signal_paid_at_sale: 1500,
+    signal_first_due_date: '2026-12-10',
+  };
+  const base = [
+    {
+      id: 'sig-0',
+      schedule_group: 'SIGNAL',
+      installment_number: 0,
+      amount: 1500,
+      paid_amount: 1500,
+      status: 'pago',
+      paid_at: '2026-12-05',
+      due_date: '2026-12-05',
+    },
+    {
+      id: 'sig-1',
+      schedule_group: 'SIGNAL',
+      installment_number: 1,
+      amount: 666.67,
+      status: 'pendente',
+      due_date: '2026-12-10',
+    },
+  ];
+  const partial = planDueDateOnlyUpdates({
+    receipts: [
+      ...base,
+      {
+        id: 'sig-2',
+        schedule_group: 'SIGNAL',
+        installment_number: 2,
+        amount: 666.67,
+        paid_amount: 100,
+        status: 'pendente',
+        due_date: '2027-01-10',
+      },
+    ],
+    classification: {
+      isDueDateOnly: true,
+      signalDueChanged: true,
+      lotDueChanged: false,
+      entryDueChanged: false,
+      bothSchedulesChanged: false,
+    },
+    signalFirstDueDate: '2026-12-18',
+    separate: true,
+    sale,
+  });
+  assert.equal(partial.blocked, DUE_DATE_EDIT_PAID_BLOCKED_MESSAGE);
+
+  const futurePaid = planDueDateOnlyUpdates({
+    receipts: [
+      ...base,
+      {
+        id: 'sig-2',
+        schedule_group: 'SIGNAL',
+        installment_number: 2,
+        amount: 666.67,
+        paid_amount: 666.67,
+        status: 'pago',
+        paid_at: '2026-12-01',
+        due_date: '2027-01-10',
+      },
+    ],
+    classification: {
+      isDueDateOnly: true,
+      signalDueChanged: true,
+      lotDueChanged: false,
+      entryDueChanged: false,
+      bothSchedulesChanged: false,
+    },
+    signalFirstDueDate: '2026-12-18',
+    separate: true,
+    sale,
+  });
+  assert.equal(futurePaid.blocked, DUE_DATE_EDIT_PAID_BLOCKED_MESSAGE);
+
+  const ambiguous = resolvePreservedPaidInitialSignal({
+    receipts: [
+      base[0]!,
+      {
+        id: 'sig-0b',
+        schedule_group: 'SIGNAL',
+        installment_number: 0,
+        amount: 1500,
+        paid_amount: 1500,
+        status: 'pago',
+        paid_at: '2026-12-05',
+        due_date: '2026-12-05',
+      },
+    ],
+    sale,
+  });
+  assert.equal(ambiguous.status, 'inconclusive');
+  pass('25 partial/future-paid/ambiguous still blocked');
+}
+
+// 26) Migration incremental + texto legado neutro
+{
+  const mig = fs.readFileSync(
+    path.join(
+      root,
+      'supabase/migrations/20261208140000_due_date_edit_preserve_paid_initial_signal.sql',
+    ),
+    'utf8',
+  );
+  assert.match(mig, /preservedPaidInitialId|v_preserved_id/);
+  assert.match(mig, /signal_paid_at_sale/);
+  assert.match(mig, /SIGNAL/);
+  assert.match(mig, /inconclusive/);
+  assert.ok(!/DELETE FROM public\.finance_receipts/i.test(mig));
+  assert.match(RECANTO_SEPARATE_SIGNAL_PERSIST_WARNING, /cronograma apresentado/i);
+  assert.ok(!/Supabase Develop/i.test(RECANTO_SEPARATE_SIGNAL_PERSIST_WARNING));
+  assert.match(DUE_DATE_EDIT_INCONCLUSIVE_BLOCKED_MESSAGE, /inconclusiva/i);
+  const service = fs.readFileSync(path.join(root, 'lib/saleDueDateEditService.ts'), 'utf8');
+  assert.match(service, /preservedPaidInitialIds/);
+  assert.match(service, /sale: saleBefore/);
+  pass('26 migration + legacy warning + service wiring');
 }
 
 console.log('\nAll mandatory sale due-date edit unit tests passed.');
