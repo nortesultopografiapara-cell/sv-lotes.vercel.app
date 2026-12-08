@@ -5,6 +5,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER,
+  C6_BOLEPIX_V2_SETTLEMENT_RELEASED_RECEIPTS,
+} from '../lib/banking/c6/c6BolepixV2OpenApi';
+import {
   readConfirmedC6Payment,
   readOfficialC6BankSlip,
   settleC6PaidSlip,
@@ -15,7 +19,10 @@ function assert(condition: boolean, message: string) {
   if (!condition) throw new Error(message);
 }
 
-const COMPANY = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const ALLOWED = C6_BOLEPIX_V2_SETTLEMENT_RELEASED_RECEIPTS[0];
+const COMPANY = ALLOWED.companyId;
+const INTEGRATION = ALLOWED.integrationId;
+const RECEIPT = C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER;
 const OTHER = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 
 type Row = Record<string, unknown> & { id?: string };
@@ -24,7 +31,7 @@ function store() {
   const tables: Record<string, Row[]> = {
     finance_receipts: [
       {
-        id: 'receipt-1',
+        id: RECEIPT,
         company_id: COMPANY,
         tenant_id: COMPANY,
         sale_id: 'sale-1',
@@ -37,17 +44,17 @@ function store() {
       },
     ],
     company_financial_accounts: [
-      { id: 'fa-1', company_id: COMPANY, bank_integration_id: 'int-1' },
+      { id: 'fa-1', company_id: COMPANY, bank_integration_id: INTEGRATION },
     ],
-    bank_integrations: [{ id: 'int-1', company_id: COMPANY, provider: 'C6' }],
+    bank_integrations: [{ id: INTEGRATION, company_id: COMPANY, provider: 'C6' }],
     bank_charges: [
       {
         id: 'charge-1',
         company_id: COMPANY,
         provider: 'C6',
-        integration_id: 'int-1',
+        integration_id: INTEGRATION,
         financial_account_id: 'fa-1',
-        finance_receipt_id: 'receipt-1',
+        finance_receipt_id: RECEIPT,
         external_id: 'slip-1',
         status: 'REGISTERED',
       },
@@ -146,14 +153,14 @@ function store() {
   return { admin, tables };
 }
 
-function charge(companyId = COMPANY) {
+function charge(companyId = COMPANY, receiptId = RECEIPT) {
   return {
     id: 'charge-1',
     company_id: companyId,
     provider: 'C6',
-    integration_id: 'int-1',
+    integration_id: INTEGRATION,
     financial_account_id: 'fa-1',
-    finance_receipt_id: 'receipt-1',
+    finance_receipt_id: receiptId,
     external_id: 'slip-1',
     customer_id: 'customer-1',
     sale_id: 'sale-1',
@@ -232,7 +239,7 @@ async function main() {
     company_id: COMPANY,
     type: 'entrada',
     status: 'estornado',
-    metadata: { installment_id: 'receipt-1', provider: 'C6', bank_charge_id: 'charge-1' },
+    metadata: { installment_id: RECEIPT, provider: 'C6', bank_charge_id: 'charge-1' },
   });
   const reversedResult = await settleC6PaidSlip(reversed.admin as never, {
     companyId: COMPANY,
@@ -272,6 +279,21 @@ async function main() {
   });
   assert(!foreignResult.paid && foreign.tables.cash_movements.length === 0, 'empresa divergente não baixa');
 
+  const blockedReceipt = store();
+  blockedReceipt.tables.finance_receipts[0].id = '5b3c6f69-db38-4d97-95b4-fecf102a2036';
+  blockedReceipt.tables.bank_charges[0].finance_receipt_id = '5b3c6f69-db38-4d97-95b4-fecf102a2036';
+  const blockedResult = await settleC6PaidSlip(blockedReceipt.admin as never, {
+    companyId: COMPANY,
+    charge: charge(COMPANY, '5b3c6f69-db38-4d97-95b4-fecf102a2036'),
+    slip: paidSlip()!,
+  });
+  assert(
+    !blockedResult.paid &&
+      /bloqueada/i.test(blockedResult.message) &&
+      blockedReceipt.tables.cash_movements.length === 0,
+    'parcela fora da allowlist temporária não baixa',
+  );
+
   const race = store();
   const [firstRace, secondRace] = await Promise.all([
     settleC6PaidSlip(race.admin as never, { companyId: COMPANY, charge: charge(), slip: paidSlip()! }),
@@ -287,8 +309,8 @@ async function main() {
     await applyC6SettlementTransaction(beforeCash.tables, {
       companyId: COMPANY,
       chargeId: 'charge-1',
-      receiptId: 'receipt-1',
-      integrationId: 'int-1',
+      receiptId: RECEIPT,
+      integrationId: INTEGRATION,
       financialAccountId: 'fa-1',
       bankSlipId: 'slip-1',
       paidAmount: 10.5,
@@ -308,8 +330,8 @@ async function main() {
     await applyC6SettlementTransaction(duringCash.tables, {
       companyId: COMPANY,
       chargeId: 'charge-1',
-      receiptId: 'receipt-1',
-      integrationId: 'int-1',
+      receiptId: RECEIPT,
+      integrationId: INTEGRATION,
       financialAccountId: 'fa-1',
       bankSlipId: 'slip-1',
       paidAmount: 10.5,

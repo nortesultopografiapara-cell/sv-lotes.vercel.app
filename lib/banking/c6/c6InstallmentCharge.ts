@@ -19,7 +19,20 @@ import {
   type C6BoletoFetchFn,
 } from '@/lib/banking/c6/c6BoletoClient';
 import { executeC6BolepixV2Get, executeC6BolepixV2Pdf, C6BolepixV2LiveDisabledError } from '@/lib/banking/c6/c6BolepixV2Client';
-import { postC6BolepixV2Charge, readC6BolepixV2Charge, type C6BolepixV2HttpPlan } from '@/lib/banking/c6/c6BolepixV2Transport';
+import {
+  c6BolepixV2PaymentsToV1SlipShape,
+  planC6BolepixV2PaymentListWindow,
+} from '@/lib/banking/c6/c6BolepixV2List';
+import {
+  upsertC6BolepixBankCharge,
+  upsertC6BolepixOfficialRecord,
+} from '@/lib/banking/c6/c6BolepixV2Persist';
+import {
+  listC6BolepixV2Charges,
+  postC6BolepixV2Charge,
+  readC6BolepixV2Charge,
+  type C6BolepixV2HttpPlan,
+} from '@/lib/banking/c6/c6BolepixV2Transport';
 import {
   C6_BOLEPIX_PREPARED_EMISSION_HELD,
   C6_BOLEPIX_PREPARED_HOLD_MESSAGE,
@@ -28,6 +41,7 @@ import {
   isC6BolepixV2HomologBankSlipOnly,
   isC6BolepixV2LiveReceipt,
   isC6BolepixV2ReceiptCandidate,
+  isC6BolepixV2SettlementReleasedReceipt,
 } from '@/lib/banking/c6/c6BolepixV2OpenApi';
 import {
   buildC6BolepixV2BankSlipOnlyBody,
@@ -43,7 +57,6 @@ import {
   describeC6BolepixV2Outcome,
   type C6BankDiagnostic,
 } from '@/lib/banking/c6/c6BolepixV2Issue';
-import { officialC6BolepixFromResponse } from '@/lib/banking/c6/c6BolepixV2Official';
 import { c6BolepixRequestFingerprint } from '@/lib/banking/c6/c6BolepixV2Reservation';
 import { reconcileC6BolepixV2Query, readC6BolepixV2Payments } from '@/lib/banking/c6/c6BolepixV2Reconcile';
 import { C6EmissionNotHomologatedError } from '@/lib/banking/c6/c6EmitGuard';
@@ -754,54 +767,26 @@ export async function emitC6InstallmentBoleto(
     });
   }
   if (finished.status === 'SUCCEEDED' && created.responseBody) {
-    const official = officialC6BolepixFromResponse({
+    const official = await upsertC6BolepixOfficialRecord(admin, {
       companyId,
       integrationId: clean(integration.id),
       financeReceiptId: installmentId,
       body: created.responseBody,
+      createSucceeded: true,
     });
-    const reservationRow = await admin
-      .from('c6_bolepix_reservations')
-      .select('id')
-      .eq('company_id', companyId)
-      .eq('finance_receipt_id', installmentId)
-      .maybeSingle();
-    if (
-      reservationRow.data?.id &&
-      official.externalReferenceId &&
-      ['CREATED', 'PAID', 'CANCELED', 'WAITING_CONFIRMATION'].includes(String(official.bankStatus || ''))
-    ) {
-      const existingOfficial = await admin
-        .from('c6_bolepix_official')
-        .select('id')
-        .eq('company_id', companyId)
-        .eq('finance_receipt_id', installmentId)
-        .maybeSingle();
-      if (!existingOfficial.data?.id) {
-        await admin.from('c6_bolepix_official').insert({
-          reservation_id: reservationRow.data.id,
-          company_id: companyId,
-          integration_id: integration.id,
-          finance_receipt_id: installmentId,
-          c6_id: official.c6Id,
-          external_reference_id: official.externalReferenceId,
-          digitable_line: official.digitableLine,
-          bar_code: official.barCode,
-          our_number: official.ourNumber,
-          pix_copy_paste: official.pixCopyPaste,
-          pix_qr_image: official.pixQrImage,
-          pix_mime_type: official.pixMimeType,
-          pix_reference: official.pixReference,
-          pdf_path: official.pdfPath,
-          pdf_sha256: official.pdfSha256,
-          bank_status: official.bankStatus,
-          settlement_method: null,
-          billing_type: official.billingType,
-          billing_scheme: official.billingScheme,
-          amount: official.amount,
-          due_date: official.dueDate,
-        });
-      }
+    if (official) {
+      await upsertC6BolepixBankCharge(admin, {
+        companyId,
+        integrationId: clean(integration.id),
+        financeReceiptId: installmentId,
+        financialAccountId: accountId || null,
+        saleId: receipt.sale_id ? String(receipt.sale_id) : null,
+        customerId: receipt.customer_id ? String(receipt.customer_id) : null,
+        environment: (clean(integration.environment).toUpperCase() === 'PRODUCTION'
+          ? 'PRODUCTION'
+          : 'SANDBOX') as BankEnvironment,
+        official,
+      });
     }
   }
   const stage = created.transportCode
@@ -1149,12 +1134,20 @@ export async function queryC6InstallmentBoleto(
 ): Promise<{
   slip: ReturnType<typeof readOfficialC6BankSlip>;
   settlement: C6SettlementResult | null;
-  bolepix?: { writesFinance: false; settleCash: boolean; message: string };
+  bolepix?: {
+    writesFinance: boolean;
+    settleCash: boolean;
+    message: string;
+    status: string;
+    paymentType: 'BANK_SLIP' | 'PIX' | null;
+    externalPaymentId: string | null;
+    paymentAmount: string | null;
+    paymentDate: string | null;
+  };
 }> {
-  await loadReceipt(admin, companyId, installmentId);
-  const charge = await existingCharge(admin, companyId, installmentId);
-  const bankSlipId = clean(charge?.external_id);
-  if (!charge || !bankSlipId) {
+  const receipt = await loadReceipt(admin, companyId, installmentId);
+  const bolepixRef = await loadBolepixV2Reference(admin, companyId, installmentId);
+  if (bolepixRef) {
     const owned = await consultOwnedBolepix(
       admin,
       companyId,
@@ -1163,18 +1156,136 @@ export async function queryC6InstallmentBoleto(
       false,
       'Parcela sem boleto C6.',
     );
+    let payments = readC6BolepixV2Payments(owned.result.responseBody);
+    const status = String(owned.result.fields?.status || '').toUpperCase();
+    const listCredentials = simulated(options)
+      ? null
+      : options?.credentials ||
+        (await loadC6SecretsForGrantedOperation(admin, companyId, 'connection'));
+    if (
+      status === 'PAID' &&
+      payments.length === 0 &&
+      owned.result.fields?.externalReferenceId &&
+      (simulated(options) || listCredentials)
+    ) {
+      const window = planC6BolepixV2PaymentListWindow({
+        dueDate: owned.result.fields.dueDate,
+        paymentDateHint: (options?.now || new Date()).toISOString().slice(0, 10),
+        today: options?.now || new Date(),
+      });
+      const listed = await listC6BolepixV2Charges({
+        companyId,
+        integrationId: owned.integrationId,
+        environment: bolepixRef.environment,
+        query: {
+          externalReferenceId: owned.result.fields.externalReferenceId,
+          status: 'PAID',
+          ...window,
+        },
+        allowSimulatedHttp: options?.allowSimulatedHttp,
+        fetchFn:
+          options?.allowSimulatedHttp === true && options.fetchFn
+            ? async (url, init) => {
+                const response = await (
+                  options.fetchFn as unknown as (
+                    url: string,
+                    init: { method: string; headers: Record<string, string>; body?: string },
+                  ) => Promise<{ status: number; bodyText: string; contentType?: string | null }>
+                )(url, init);
+                return {
+                  status: response.status,
+                  bodyText: response.bodyText,
+                  contentType: response.contentType,
+                  traceId: null,
+                };
+              }
+            : undefined,
+        ownedByCompany: true,
+        credentials: listCredentials
+          ? {
+              companyId,
+              integrationId: owned.integrationId,
+              environment: listCredentials.environment,
+              clientId: listCredentials.clientId,
+              clientSecret: listCredentials.clientSecret,
+              certificatePem: listCredentials.certificatePem,
+              privateKeyPem: listCredentials.privateKeyPem,
+            }
+          : null,
+        requestFn: options?.transportRequest
+          ? async (plan) => {
+              const response = await options.transportRequest!(plan);
+              return {
+                status: response.status,
+                bodyText: response.bodyText,
+                contentType: response.contentType || null,
+              };
+            }
+          : undefined,
+      });
+      if (listed.payments.length) payments = listed.payments;
+    }
+
+    const settlementGranted =
+      simulated(options) ||
+      isC6BolepixV2SettlementReleasedReceipt(companyId, owned.integrationId, installmentId);
     const decision = reconcileC6BolepixV2Query({
       status: owned.result.fields?.status,
       billingType: owned.result.fields?.billingType,
-      payments: readC6BolepixV2Payments(owned.result.responseBody),
+      payments,
       companyId,
       integrationId: owned.integrationId,
       receiptId: installmentId,
       expectedCompanyId: companyId,
       expectedIntegrationId: owned.integrationId,
       expectedReceiptId: installmentId,
+      settlementGranted,
     });
-    return { slip: null, settlement: null, bolepix: decision };
+
+    const official = owned.result.responseBody
+      ? await upsertC6BolepixOfficialRecord(admin, {
+          companyId,
+          integrationId: owned.integrationId,
+          financeReceiptId: installmentId,
+          body: owned.result.responseBody,
+          payments,
+          createSucceeded: false,
+        })
+      : null;
+    let charge =
+      official != null
+        ? await upsertC6BolepixBankCharge(admin, {
+            companyId,
+            integrationId: owned.integrationId,
+            financeReceiptId: installmentId,
+            financialAccountId: receipt.financial_account_id
+              ? String(receipt.financial_account_id)
+              : null,
+            saleId: receipt.sale_id ? String(receipt.sale_id) : null,
+            customerId: receipt.customer_id ? String(receipt.customer_id) : null,
+            environment: bolepixRef.environment,
+            official,
+          })
+        : await existingCharge(admin, companyId, installmentId);
+
+    const allowSettle = options?.settle !== false;
+    let settlement: C6SettlementResult | null = null;
+    if (allowSettle && decision.writesFinance && charge && official?.c6Id) {
+      const slip = c6BolepixV2PaymentsToV1SlipShape({
+        id: official.c6Id,
+        amount: official.amount,
+        status: decision.status,
+        payments,
+      });
+      settlement = await settleC6PaidSlip(admin, { companyId, charge, slip });
+    }
+    return { slip: null, settlement, bolepix: decision };
+  }
+
+  const charge = await existingCharge(admin, companyId, installmentId);
+  const bankSlipId = clean(charge?.external_id);
+  if (!charge || !bankSlipId) {
+    throw new Error('Parcela sem boleto C6.');
   }
   const emissionActivated = simulated(options) || (await isC6EmissionActivated(admin, companyId));
   if (!emissionActivated) {

@@ -24,6 +24,12 @@ import {
   type C6BolepixV2FetchResult,
 } from '@/lib/banking/c6/c6BolepixV2Client';
 import {
+  buildC6BolepixV2ListQuery,
+  pickC6BolepixV2ListedItem,
+  planC6BolepixV2PaymentListWindow,
+  type C6BolepixV2ListQuery,
+} from '@/lib/banking/c6/c6BolepixV2List';
+import {
   C6_BOLEPIX_V2_SPEC_VERSION,
   isC6BolepixV2LiveReceipt,
 } from '@/lib/banking/c6/c6BolepixV2OpenApi';
@@ -59,9 +65,12 @@ export function planC6BolepixV2Request(input: {
   companyId: string;
   integrationId: string;
   creds: Pick<C6AuthCredentials, 'companyId' | 'integrationId' | 'environment'>;
-  operation: 'create' | 'get' | 'pdf';
+  operation: 'create' | 'get' | 'pdf' | 'list';
   accessToken: string;
   externalReferenceId?: string | null;
+  listQuery?: string | null;
+  acceptOverride?: string | null;
+  pdfTrailingSlash?: boolean;
   body?: Record<string, unknown> | null;
 }): C6BolepixV2HttpPlan {
   if (!input.companyId || input.creds.companyId !== input.companyId) {
@@ -74,16 +83,28 @@ export function planC6BolepixV2Request(input: {
   if (!token) throw new Error('Não foi possível autenticar no C6.');
   const base = c6BolepixV2Endpoint(input.creds.environment);
   let url = base;
-  if (input.operation !== 'create') {
+  if (input.operation === 'list') {
+    const query = String(input.listQuery || '').replace(/^\?/, '');
+    if (!query.includes('external_reference_id=')) {
+      throw new Error('A listagem C6 exige a referência externa.');
+    }
+    url = `${base}?${query}`;
+  } else if (input.operation !== 'create') {
     const reference = assertC6BolepixV2Reference(String(input.externalReferenceId || ''));
-    url = `${base}/${encodeURIComponent(reference)}${input.operation === 'pdf' ? '/pdf' : ''}`;
+    if (input.operation === 'pdf') {
+      url = `${base}/${encodeURIComponent(reference)}/pdf${input.pdfTrailingSlash ? '/' : ''}`;
+    } else {
+      url = `${base}/${encodeURIComponent(reference)}`;
+    }
   }
-  if (!/\/v2\/bank_slips(\/|$)/.test(url) || url.includes('/v1/bank_slips')) {
+  if (!/\/v2\/bank_slips(\/|\?|$)/.test(url) || url.includes('/v1/bank_slips')) {
     throw new Error('O Bolepix só pode ser enviado ao endpoint oficial v2.');
   }
   const headers: Record<string, string> = {
     Authorization: `Bearer ${token}`,
-    Accept: input.operation === 'pdf' ? 'application/pdf' : 'application/json',
+    Accept:
+      String(input.acceptOverride || '').trim() ||
+      (input.operation === 'pdf' ? 'application/pdf' : 'application/json'),
     'partner-software-name': C6_BOLETO_PARTNER_SOFTWARE_NAME,
     'partner-software-version': C6_BOLETO_PARTNER_SOFTWARE_VERSION,
   };
@@ -462,3 +483,189 @@ export async function readC6BolepixV2Charge(params: {
         'traceId' in response ? response.traceId : null,
       );
 }
+
+export async function listC6BolepixV2Charges(params: {
+  companyId: string;
+  integrationId: string;
+  environment: BankEnvironment;
+  query: C6BolepixV2ListQuery;
+  allowSimulatedHttp?: boolean;
+  fetchFn?: FetchFn;
+  credentials?: C6AuthCredentials | null;
+  ownedByCompany?: boolean;
+  requestFn?: (
+    plan: C6BolepixV2HttpPlan,
+  ) => Promise<{ status: number; bodyText: string; contentType: string | null; traceId?: string | null }>;
+}): Promise<{
+  httpStatus: number | null;
+  responseBody: unknown;
+  item: Record<string, unknown> | null;
+  payments: ReturnType<typeof pickC6BolepixV2ListedItem>['payments'];
+  contentType: string | null;
+  bodyText: string | null;
+  traceId: string | null;
+}> {
+  if (params.ownedByCompany !== true) {
+    throw new Error('Consulta Bolepix só da cobrança desta empresa.');
+  }
+  const reference = assertC6BolepixV2Reference(params.query.externalReferenceId);
+  const listQuery = buildC6BolepixV2ListQuery({ ...params.query, externalReferenceId: reference });
+  if (params.allowSimulatedHttp === true && typeof params.fetchFn === 'function') {
+    const url = `${c6BolepixV2Endpoint(params.environment)}?${listQuery}`;
+    const response = await params.fetchFn(url, { method: 'GET', headers: { Accept: 'application/json' } });
+    let parsed: unknown = null;
+    try {
+      parsed = response.bodyText ? JSON.parse(response.bodyText) : null;
+    } catch {
+      parsed = null;
+    }
+    const picked = pickC6BolepixV2ListedItem(parsed, reference);
+    return {
+      httpStatus: response.status,
+      responseBody: parsed,
+      item: picked.item,
+      payments: picked.payments,
+      contentType: response.contentType || null,
+      bodyText: String(response.bodyText || '').slice(0, 4000),
+      traceId: response.traceId || null,
+    };
+  }
+  const creds = params.credentials;
+  if (!creds) throw new Error('Credenciais C6 ausentes para esta empresa.');
+  if (creds.companyId !== params.companyId || creds.environment !== params.environment) {
+    throw new Error('Integração de outra empresa.');
+  }
+  if (creds.integrationId && creds.integrationId !== params.integrationId) {
+    throw new Error('Integração de outra empresa.');
+  }
+  const accessToken = params.requestFn
+    ? 'token-de-teste'
+    : await (async () => {
+        const token = await requestC6AccessToken(creds, {
+          allowProduction: creds.environment === 'PRODUCTION',
+        });
+        if (!token.ok) throw new Error('Não foi possível autenticar no C6.');
+        return token.accessToken;
+      })();
+  const plan = planC6BolepixV2Request({
+    companyId: params.companyId,
+    integrationId: params.integrationId,
+    creds,
+    operation: 'list',
+    accessToken,
+    listQuery,
+  });
+  const response = params.requestFn
+    ? await params.requestFn(plan)
+    : await (async () => {
+        const agent = createC6BolepixMtlsAgent(creds);
+        try {
+          return await httpsOnce(plan, agent);
+        } finally {
+          agent.destroy();
+        }
+      })();
+  let parsed: unknown = null;
+  try {
+    parsed = response.bodyText ? JSON.parse(response.bodyText) : null;
+  } catch {
+    parsed = null;
+  }
+  const picked = pickC6BolepixV2ListedItem(parsed, reference);
+  return {
+    httpStatus: response.status,
+    responseBody: parsed,
+    item: picked.item,
+    payments: picked.payments,
+    contentType: response.contentType || null,
+    bodyText: String(response.bodyText || '').slice(0, 4000),
+    traceId: 'traceId' in response ? response.traceId || null : null,
+  };
+}
+
+/** Sonda somente leitura do PDF oficial (Accept / barra final). Não inventa endpoint. */
+export async function diagnoseC6BolepixV2PdfVariants(params: {
+  companyId: string;
+  integrationId: string;
+  environment: BankEnvironment;
+  externalReferenceId: string;
+  credentials: C6AuthCredentials;
+  ownedByCompany?: boolean;
+}): Promise<
+  Array<{
+    accept: string;
+    trailingSlash: boolean;
+    httpStatus: number | null;
+    contentType: string | null;
+    looksLikePdf: boolean;
+    bodyPreview: string | null;
+  }>
+> {
+  if (params.ownedByCompany !== true) {
+    throw new Error('Consulta Bolepix só da cobrança desta empresa.');
+  }
+  const creds = params.credentials;
+  if (creds.companyId !== params.companyId || creds.environment !== params.environment) {
+    throw new Error('Integração de outra empresa.');
+  }
+  const token = await requestC6AccessToken(creds, {
+    allowProduction: creds.environment === 'PRODUCTION',
+  });
+  if (!token.ok) throw new Error('Não foi possível autenticar no C6.');
+  const variants: Array<{ accept: string; trailingSlash: boolean }> = [
+    { accept: 'application/pdf', trailingSlash: false },
+    { accept: 'application/pdf', trailingSlash: true },
+    { accept: '*/*', trailingSlash: false },
+    { accept: 'application/pdf, application/json', trailingSlash: false },
+  ];
+  const agent = createC6BolepixMtlsAgent(creds);
+  try {
+    const out = [];
+    for (const variant of variants) {
+      const plan = planC6BolepixV2Request({
+        companyId: params.companyId,
+        integrationId: params.integrationId,
+        creds,
+        operation: 'pdf',
+        accessToken: token.accessToken,
+        externalReferenceId: params.externalReferenceId,
+        acceptOverride: variant.accept,
+        pdfTrailingSlash: variant.trailingSlash,
+      });
+      try {
+        const response = await httpsOnce(plan, agent);
+        const type = String(response.contentType || '');
+        const looksLikePdf =
+          response.status === 200 &&
+          /pdf/i.test(type) &&
+          String(response.bodyText || '').startsWith('%PDF');
+        out.push({
+          accept: variant.accept,
+          trailingSlash: variant.trailingSlash,
+          httpStatus: response.status,
+          contentType: type.slice(0, 80) || null,
+          looksLikePdf,
+          bodyPreview: looksLikePdf
+            ? null
+            : String(response.bodyText || '')
+                .replace(/[A-Za-z0-9+/=]{40,}/g, '[redacted]')
+                .slice(0, 400),
+        });
+      } catch {
+        out.push({
+          accept: variant.accept,
+          trailingSlash: variant.trailingSlash,
+          httpStatus: null,
+          contentType: null,
+          looksLikePdf: false,
+          bodyPreview: 'transport_error',
+        });
+      }
+    }
+    return out;
+  } finally {
+    agent.destroy();
+  }
+}
+
+export { planC6BolepixV2PaymentListWindow };

@@ -4,7 +4,10 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { readC6EmissionEnabled } from '@/lib/banking/c6/c6EmissionAuthorization';
+import {
+  readC6EmissionEnabled,
+  readC6SettlementEnabled,
+} from '@/lib/banking/c6/c6EmissionAuthorization';
 import {
   readConfirmedC6Payment,
   readOfficialC6BankSlip,
@@ -102,6 +105,10 @@ async function handleNotice(
     }
     if (!readC6EmissionEnabled(integration.metadata)) {
       await mark(admin, claim.eventId, 'IGNORED', 'Emissão C6 desativada para esta empresa.', now);
+      return { status: 200, body: { accepted: true, informational: true, paid: false } };
+    }
+    if (!readC6SettlementEnabled(integration.metadata)) {
+      await mark(admin, claim.eventId, 'IGNORED', 'Baixa automática C6 desativada para esta empresa.', now);
       return { status: 200, body: { accepted: true, informational: true, paid: false } };
     }
     const charge = await loadCharge(admin, integration, notice.externalId);

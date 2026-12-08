@@ -534,23 +534,77 @@ async function main() {
   const waiting = reconcile.reconcileC6BolepixV2Query({ status: 'WAITING_CONFIRMATION' });
   const settled = reconcile.reconcileC6BolepixV2Query({
     status: 'PAID',
-    payments: [{ amount: '10.00', paymentType: 'BANK_SLIP', paymentDate: '2026-11-23' }],
+    payments: [{ amount: '10.00', paymentType: 'BANK_SLIP', paymentDate: '2026-11-23', externalPaymentId: '01KVG41MYPFJRCJE4AVK9NCFQ1' }],
+  });
+  const settledGranted = reconcile.reconcileC6BolepixV2Query({
+    status: 'PAID',
+    settlementGranted: true,
+    payments: [{ amount: '10.00', paymentType: 'BANK_SLIP', paymentDate: '2026-11-23', externalPaymentId: '01KVG41MYPFJRCJE4AVK9NCFQ1' }],
   });
   assert(!createdDecision.settleCash && !createdDecision.writesFinance, 'CREATED não baixa');
   assert(!waiting.settleCash, 'WAITING_CONFIRMATION não baixa');
-  assert(settled.settleCash && settled.writesFinance === false && settled.paymentType === 'BANK_SLIP', 'a evidência de boleto não grava caixa');
+  assert(settled.settleCash && settled.writesFinance === false && settled.paymentType === 'BANK_SLIP', 'sem settlementGranted não grava caixa');
+  assert(settledGranted.settleCash && settledGranted.writesFinance === true, 'com settlementGranted e payment id grava caixa');
+  const persist = await import('../lib/banking/c6/c6BolepixV2Persist');
+  assert(
+    persist.normalizeC6BolepixOfficialStatus(null, { createSucceeded: true }) === 'CREATED',
+    'create 201 sem status persiste como CREATED localmente',
+  );
+  assert(persist.normalizeC6BolepixOfficialStatus(null) == null, 'consulta sem status não fabrica PAID');
+  assert(persist.normalizeC6BolepixOfficialStatus('PAID') === 'PAID', 'status oficial do banco é preservado');
+  const list = await import('../lib/banking/c6/c6BolepixV2List');
+  const picked = list.pickC6BolepixV2ListedItem(
+    {
+      content: [
+        {
+          external_reference_id: '654367FFC8AC3DBB0B1CFD54E7',
+          status: 'PAID',
+          payments: [
+            {
+              amount: '5.00',
+              payment_type: 'PIX',
+              payment_date: '2026-12-08',
+              external_payment_id: '01KVG41MYPFJRCJE4AVK9NCFQ1',
+            },
+          ],
+        },
+      ],
+    },
+    '654367FFC8AC3DBB0B1CFD54E7',
+  );
+  assert(picked.payments.length === 1 && picked.payments[0].paymentType === 'PIX', 'listagem oficial devolve payments[]');
+  const settlementGates = await import('../lib/banking/c6/c6BolepixV2OpenApi');
+  assert(
+    settlementGates.isC6BolepixV2SettlementReleasedReceipt(
+      'f26f2331-1885-4ac6-8d0e-4131cc8a8014',
+      'b5cc1de3-172b-4926-a528-36cebc14db51',
+      '567dd13c-7b2a-4067-a238-8b08181c5752',
+    ),
+    'allowlist de liquidação libera só o 017',
+  );
+  assert(
+    !settlementGates.isC6BolepixV2SettlementReleasedReceipt(
+      'f26f2331-1885-4ac6-8d0e-4131cc8a8014',
+      'b5cc1de3-172b-4926-a528-36cebc14db51',
+      '5b3c6f69-db38-4d97-95b4-fecf102a2036',
+    ),
+    '016 permanece fora da liquidação',
+  );
+  assert(settlementGates.C6_BOLEPIX_V2_COMMERCIAL_MODE === false, 'modo comercial permanece desligado');
   assert(!reconcile.reconcileC6BolepixV2Webhook().settleCash, 'webhook sem contrato não baixa');
   assert(!reconcile.reconcileC6BolepixV2Query({ status: 'CANCELED' }).settleCash, 'cancelamento não baixa');
   const foreignSettlement = reconcile.reconcileC6BolepixV2Query({
     status: 'PAID',
     expectedCompanyId: 'company-a',
     companyId: 'company-b',
+    settlementGranted: true,
     payments: [{ amount: '10.00', paymentType: 'PIX', paymentDate: '2026-11-23', externalPaymentId: 'pay-1' }],
   });
   const duplicateSettlement = reconcile.reconcileC6BolepixV2Query({
     status: 'PAID',
     expectedCompanyId: 'company-a',
     companyId: 'company-a',
+    settlementGranted: true,
     payments: [{ amount: '10.00', paymentType: 'PIX', paymentDate: '2026-11-23', externalPaymentId: 'pay-1' }],
     settledPaymentIds: ['pay-1'],
   });

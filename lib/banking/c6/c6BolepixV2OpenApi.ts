@@ -61,6 +61,14 @@ export const C6_BOLEPIX_V2_LIVE_CALLS_ENABLED = true as const;
 export const C6_BOLEPIX_V2_CONFIG_WRITES_ENABLED = false as const;
 
 /**
+ * Modo comercial multiempresa.
+ * false = mantém allowlist/homologação controlada.
+ * true (só após aprovação técnica) = emissão por empresa com emission_enabled,
+ * preservando archived receipts e referências bloqueadas.
+ */
+export const C6_BOLEPIX_V2_COMMERCIAL_MODE: boolean = false;
+
+/**
  * A tentativa preparada permanece RESERVED.
  * O POST só volta quando o diagnóstico oficial do C6 autorizar a emissão.
  */
@@ -123,6 +131,46 @@ export const C6_BOLEPIX_V2_BLOCKED_REFERENCES = [
   '20D87A0A8846E31CB72FF4D9FB',
 ] as const;
 
+/**
+ * Allowlist temporária de liquidação financeira.
+ * Enquanto não estiver vazia, somente estes receipts podem gravar caixa/baixa
+ * (consulta, webhook e rotinas). Não libera a empresa inteira.
+ * Contrato 017 / Bolepix L92 pago em 08/12/2026.
+ */
+export const C6_BOLEPIX_V2_SETTLEMENT_RELEASED_RECEIPTS: readonly {
+  companyId: string;
+  integrationId: string;
+  receiptId: string;
+}[] = [
+  {
+    companyId: 'f26f2331-1885-4ac6-8d0e-4131cc8a8014',
+    integrationId: 'b5cc1de3-172b-4926-a528-36cebc14db51',
+    receiptId: C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER,
+  },
+];
+
+/** true = allowlist ativa; false = liquidação depende só dos flags da empresa (modo comercial futuro). */
+export function isC6BolepixV2SettlementAllowlistActive(): boolean {
+  return C6_BOLEPIX_V2_SETTLEMENT_RELEASED_RECEIPTS.length > 0;
+}
+
+export function isC6BolepixV2SettlementReleasedReceipt(
+  companyId: string,
+  integrationId: string,
+  receiptId: string,
+): boolean {
+  if (isC6BolepixV2ArchivedReceipt(companyId, receiptId)) return false;
+  const company = String(companyId || '').trim();
+  const integration = String(integrationId || '').trim();
+  const receipt = String(receiptId || '').trim();
+  if (!company || !integration || !receipt) return false;
+  if (!isC6BolepixV2SettlementAllowlistActive()) return false;
+  return C6_BOLEPIX_V2_SETTLEMENT_RELEASED_RECEIPTS.some(
+    (item) =>
+      item.companyId === company && item.integrationId === integration && item.receiptId === receipt,
+  );
+}
+
 export function isC6BolepixV2ArchivedReceipt(companyId: string, receiptId: string): boolean {
   const company = String(companyId || '').trim();
   const receipt = String(receiptId || '').trim();
@@ -156,6 +204,10 @@ export function isC6BolepixV2CompanyReleased(companyId: string): boolean {
 export function isC6BolepixV2ReceiptCandidate(companyId: string, receiptId: string): boolean {
   const company = String(companyId || '').trim();
   const receipt = String(receiptId || '').trim();
+  if (isC6BolepixV2ArchivedReceipt(company, receipt)) return false;
+  if (C6_BOLEPIX_V2_COMMERCIAL_MODE === true) {
+    return C6_BOLEPIX_V2_LIVE_CALLS_ENABLED === true && Boolean(company) && Boolean(receipt);
+  }
   return C6_BOLEPIX_V2_RELEASED_RECEIPTS.some(
     (item) => item.companyId === company && item.receiptId === receipt,
   );
@@ -168,6 +220,16 @@ export function isC6BolepixV2LiveReceipt(
   receiptId: string,
 ): boolean {
   if (isC6BolepixV2ArchivedReceipt(companyId, receiptId)) return false;
+  if (C6_BOLEPIX_V2_COMMERCIAL_MODE === true) {
+    // Comercial: a allowlist deixa de ser o único gate; archived/blocked continuam.
+    // A ativação real ainda exige emission_enabled + credenciais da própria empresa no transporte.
+    return (
+      C6_BOLEPIX_V2_LIVE_CALLS_ENABLED === true &&
+      Boolean(String(companyId || '').trim()) &&
+      Boolean(String(integrationId || '').trim()) &&
+      Boolean(String(receiptId || '').trim())
+    );
+  }
   if (!isC6BolepixV2LiveRelease(companyId, integrationId)) return false;
   const receipt = String(receiptId || '').trim();
   return C6_BOLEPIX_V2_RELEASED_RECEIPTS.some(

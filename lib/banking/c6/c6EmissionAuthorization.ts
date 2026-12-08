@@ -25,9 +25,34 @@ export function readC6EmissionEnabled(metadata: unknown): boolean {
   return box?.emission_enabled === true;
 }
 
+export function readC6WebhookEnabled(metadata: unknown): boolean {
+  const box = asRecord(asRecord(metadata)?.c6);
+  return box?.webhook_enabled === true;
+}
+
+export function readC6SettlementEnabled(metadata: unknown): boolean {
+  const box = asRecord(asRecord(metadata)?.c6);
+  return box?.settlement_enabled === true;
+}
+
 export function readC6BolepixActivationRequested(metadata: unknown): boolean {
   const box = asRecord(asRecord(metadata)?.c6);
   return box?.bolepix_activation_requested === true;
+}
+
+/** Controles comerciais por empresa — não liberam emissão sozinhos. */
+export function readC6CommercialReadyFlags(metadata: unknown): {
+  emissionEnabled: boolean;
+  webhookEnabled: boolean;
+  settlementEnabled: boolean;
+  activationRequested: boolean;
+} {
+  return {
+    emissionEnabled: readC6EmissionEnabled(metadata),
+    webhookEnabled: readC6WebhookEnabled(metadata),
+    settlementEnabled: readC6SettlementEnabled(metadata),
+    activationRequested: readC6BolepixActivationRequested(metadata),
+  };
 }
 
 /** Recibos que o servidor aceita emitir agora. A lista compilada não basta sem o pedido do administrador. */
@@ -55,8 +80,33 @@ function metadataWithEmission(metadata: unknown, enabled: boolean): Record<strin
   const base = { ...(asRecord(metadata) || {}) };
   const c6 = { ...(asRecord(base.c6) || {}) };
   c6.emission_enabled = enabled === true;
-  c6.webhook_enabled = false;
-  c6.settlement_enabled = false;
+  // Ativar emissão não liga webhook/baixa automaticamente.
+  if (enabled !== true) {
+    c6.webhook_enabled = false;
+    c6.settlement_enabled = false;
+  }
+  base.c6 = c6;
+  return base;
+}
+
+function metadataWithSettlement(metadata: unknown, enabled: boolean): Record<string, unknown> {
+  const base = { ...(asRecord(metadata) || {}) };
+  const c6 = { ...(asRecord(base.c6) || {}) };
+  c6.settlement_enabled = enabled === true;
+  if (enabled === true) {
+    c6.settlement_enabled_at = new Date().toISOString();
+  }
+  base.c6 = c6;
+  return base;
+}
+
+function metadataWithWebhook(metadata: unknown, enabled: boolean): Record<string, unknown> {
+  const base = { ...(asRecord(metadata) || {}) };
+  const c6 = { ...(asRecord(base.c6) || {}) };
+  c6.webhook_enabled = enabled === true;
+  if (enabled === true) {
+    c6.webhook_enabled_at = new Date().toISOString();
+  }
   base.c6 = c6;
   return base;
 }
@@ -255,4 +305,143 @@ export async function clearC6BolepixActivationRequest(
     .eq('provider', 'C6')
     .select('id');
   if (error || !data?.length) throw new Error('Não foi possível atualizar a solicitação desta empresa.');
+}
+
+/** Baixa automática só com flag da própria empresa + credencial + conta. */
+export async function isC6SettlementActivated(
+  admin: SupabaseClient,
+  companyId: string,
+): Promise<boolean> {
+  const row = await loadOwnC6Integration(admin, companyId);
+  if (!row || !readC6SettlementEnabled(row.metadata)) return false;
+  if (!String(row.client_id || '').trim()) return false;
+  if (!(await hasOwnCredentials(admin, row.id))) return false;
+  return hasOwnLinkedAccount(admin, companyId, row.id);
+}
+
+export async function setC6CompanySettlementEnabled(
+  admin: SupabaseClient,
+  companyId: string,
+  enabled: boolean,
+): Promise<void> {
+  const row = await loadOwnC6Integration(admin, companyId);
+  if (!row) throw new Error('A empresa precisa de uma integração C6 própria.');
+  if (enabled) {
+    if (!readC6EmissionEnabled(row.metadata)) {
+      throw new Error('Ative a emissão desta empresa antes da baixa automática.');
+    }
+    if (!String(row.client_id || '').trim()) {
+      throw new Error('Informe o Client ID antes de ativar a baixa automática.');
+    }
+    if (!(await hasOwnCredentials(admin, row.id))) {
+      throw new Error('Salve as credenciais C6 antes de ativar a baixa automática.');
+    }
+    if (!(await hasOwnLinkedAccount(admin, companyId, row.id))) {
+      throw new Error('Vincule a conta financeira C6 antes de ativar a baixa automática.');
+    }
+  }
+  const { data, error } = await admin
+    .from('bank_integrations')
+    .update({
+      metadata: metadataWithSettlement(row.metadata, enabled),
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', row.id)
+    .eq('company_id', companyId)
+    .eq('provider', 'C6')
+    .select('id');
+  if (error || !data?.length) throw new Error('Não foi possível atualizar a baixa C6 desta empresa.');
+  try {
+    await admin.from('audit_logs').insert({
+      tenant_id: companyId,
+      company_id: companyId,
+      module: 'FINANCE',
+      action: enabled ? 'C6_SETTLEMENT_ENABLED' : 'C6_SETTLEMENT_DISABLED',
+      reference_id: row.id,
+      description: enabled
+        ? 'Administrador ativou a baixa automática C6 desta empresa.'
+        : 'Administrador desativou a baixa automática C6 desta empresa.',
+    });
+  } catch (auditError) {
+    console.warn('[c6 settlement] audit', auditError);
+  }
+}
+
+export async function setC6CompanyWebhookEnabled(
+  admin: SupabaseClient,
+  companyId: string,
+  enabled: boolean,
+): Promise<void> {
+  const row = await loadOwnC6Integration(admin, companyId);
+  if (!row) throw new Error('A empresa precisa de uma integração C6 própria.');
+  if (enabled && !readC6EmissionEnabled(row.metadata)) {
+    throw new Error('Ative a emissão desta empresa antes do webhook.');
+  }
+  const { data, error } = await admin
+    .from('bank_integrations')
+    .update({
+      metadata: metadataWithWebhook(row.metadata, enabled),
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', row.id)
+    .eq('company_id', companyId)
+    .eq('provider', 'C6')
+    .select('id');
+  if (error || !data?.length) throw new Error('Não foi possível atualizar o webhook C6 desta empresa.');
+}
+
+/**
+ * Checklist comercial multiempresa (credenciais da própria empresa).
+ * Não libera emissão global e não reutiliza credenciais da S.V Topografia.
+ */
+export async function evaluateC6CompanyCommercialActivation(
+  admin: SupabaseClient,
+  companyId: string,
+): Promise<{
+  companyId: string;
+  integrationId: string | null;
+  hasClientId: boolean;
+  hasCredentials: boolean;
+  hasLinkedAccount: boolean;
+  hasPixKey: boolean;
+  emissionEnabled: boolean;
+  webhookEnabled: boolean;
+  settlementEnabled: boolean;
+  activationRequested: boolean;
+  readyForControlledTest: boolean;
+  blockingReasons: string[];
+}> {
+  const row = await loadOwnC6Integration(admin, companyId);
+  const flags = readC6CommercialReadyFlags(row?.metadata);
+  const hasClientId = Boolean(String(row?.client_id || '').trim());
+  const hasCredentials = row ? await hasOwnCredentials(admin, row.id) : false;
+  const hasLinkedAccount = row ? await hasOwnLinkedAccount(admin, companyId, row.id) : false;
+  const hasPixKey = row ? await hasOwnPixKey(admin, companyId, row.id) : false;
+  const blockingReasons: string[] = [];
+  if (!row) blockingReasons.push('Cadastre a integração C6 na própria empresa.');
+  if (!hasClientId) blockingReasons.push('Informe o Client ID da empresa.');
+  if (!hasCredentials) blockingReasons.push('Salve Client Secret, certificado e chave privada da empresa.');
+  if (!hasLinkedAccount) blockingReasons.push('Vincule a conta financeira C6 da empresa.');
+  if (!hasPixKey) blockingReasons.push('Cadastre a chave Pix EVP da empresa.');
+  if (!flags.emissionEnabled) blockingReasons.push('Autorize a emissão administrativa desta empresa.');
+  return {
+    companyId,
+    integrationId: row?.id || null,
+    hasClientId,
+    hasCredentials,
+    hasLinkedAccount,
+    hasPixKey,
+    emissionEnabled: flags.emissionEnabled,
+    webhookEnabled: flags.webhookEnabled,
+    settlementEnabled: flags.settlementEnabled,
+    activationRequested: flags.activationRequested,
+    readyForControlledTest:
+      Boolean(row) &&
+      hasClientId &&
+      hasCredentials &&
+      hasLinkedAccount &&
+      hasPixKey &&
+      flags.emissionEnabled,
+    blockingReasons,
+  };
 }

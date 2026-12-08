@@ -7,6 +7,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { C6BankSlipResponse } from '@/lib/banking/c6/c6BoletoTypes';
+import { isC6BolepixV2SettlementReleasedReceipt } from '@/lib/banking/c6/c6BolepixV2OpenApi';
 import {
   SETTLE_COMPANY_C6_BANK_SLIP_RPC,
   type C6SettlementTxnCode,
@@ -144,6 +145,12 @@ export async function settleC6PaidSlip(
   const externalId = String(charge.external_id || '').trim();
   if (!chargeId || !slipId || (externalId && externalId !== slipId)) {
     return empty('Boleto C6 não confere com a cobrança.');
+  }
+
+  // Allowlist temporária: bloqueia baixa de qualquer outro receipt (webhook/consulta/rotinas).
+  const integrationId = String(charge.integration_id || '').trim();
+  if (!isC6BolepixV2SettlementReleasedReceipt(companyId, integrationId, financeReceiptId)) {
+    return empty('Liquidação C6 bloqueada para esta parcela nesta etapa.');
   }
 
   const { data, error } = await admin.rpc(SETTLE_COMPANY_C6_BANK_SLIP_RPC, {

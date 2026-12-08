@@ -7,6 +7,10 @@ import path from 'node:path';
 import { C6BoletoTransportError } from '../lib/banking/c6/c6BoletoClient';
 import { C6EmissionNotHomologatedError } from '../lib/banking/c6/c6EmitGuard';
 import {
+  C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER,
+  C6_BOLEPIX_V2_SETTLEMENT_RELEASED_RECEIPTS,
+} from '../lib/banking/c6/c6BolepixV2OpenApi';
+import {
   emitC6InstallmentBoleto,
   fetchC6InstallmentPdf,
   queryC6InstallmentBoleto,
@@ -22,9 +26,13 @@ function assert(condition: boolean, message: string) {
   if (!condition) throw new Error(message);
 }
 
+const ALLOWED = C6_BOLEPIX_V2_SETTLEMENT_RELEASED_RECEIPTS[0];
 const COMPANY_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const COMPANY_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const INSTALLMENT = 'cccccccc-cccc-4ccc-8ccc-eeeeeeeeeeee';
+const SETTLE_COMPANY = ALLOWED.companyId;
+const SETTLE_INTEGRATION = ALLOWED.integrationId;
+const SETTLE_RECEIPT = C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER;
 const NOW = new Date('2026-11-22T12:00:00-03:00');
 const PEM_CERT = '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----';
 const PEM_KEY = '-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----';
@@ -331,12 +339,16 @@ async function main() {
   }
   assert(foreignError && foreign.reservations.length === 0, 'empresa A não emite parcela da empresa B');
 
-  const paid = memory({});
+  const settleCreds = { ...creds, companyId: SETTLE_COMPANY };
+  const paid = memory({ companyId: SETTLE_COMPANY });
+  paid.tables.company_financial_accounts[0].bank_integration_id = SETTLE_INTEGRATION;
+  paid.tables.bank_integrations[0].id = SETTLE_INTEGRATION;
+  paid.tables.finance_receipts[0].id = SETTLE_RECEIPT;
   paid.tables.bank_charges.push({
     id: 'charge-hist',
-    company_id: COMPANY_A,
-    integration_id: 'int-1',
-    finance_receipt_id: INSTALLMENT,
+    company_id: SETTLE_COMPANY,
+    integration_id: SETTLE_INTEGRATION,
+    finance_receipt_id: SETTLE_RECEIPT,
     provider: 'C6',
     external_id: 'slip-1',
     amount: 10.5,
@@ -345,22 +357,25 @@ async function main() {
     digitable_line: LINE,
     barcode: '33690000000000000000000000000000000000000000',
   });
-  const consulted = await queryC6InstallmentBoleto(paid.admin as never, COMPANY_A, INSTALLMENT, {
+  const consulted = await queryC6InstallmentBoleto(paid.admin as never, SETTLE_COMPANY, SETTLE_RECEIPT, {
     allowSimulatedHttp: true,
     fetchFn: boletoFetch('paid', { n: 0, body: '' }) as never,
     authFetchFn: authFetch() as never,
-    credentials: creds,
+    credentials: settleCreds,
   });
   assert(consulted.slip?.status === 'PAID' && consulted.settlement?.paid === true, 'consulta paga baixa a parcela');
   assert(paid.tables.finance_receipts[0].status === 'pago', 'a parcela fica paga');
   assert(paid.tables.cash_movements.length === 1, 'há uma movimentação');
 
-  const readOnly = memory({});
+  const readOnly = memory({ companyId: SETTLE_COMPANY });
+  readOnly.tables.company_financial_accounts[0].bank_integration_id = SETTLE_INTEGRATION;
+  readOnly.tables.bank_integrations[0].id = SETTLE_INTEGRATION;
+  readOnly.tables.finance_receipts[0].id = SETTLE_RECEIPT;
   readOnly.tables.bank_charges.push({
     id: 'charge-ro',
-    company_id: COMPANY_A,
-    integration_id: 'int-1',
-    finance_receipt_id: INSTALLMENT,
+    company_id: SETTLE_COMPANY,
+    integration_id: SETTLE_INTEGRATION,
+    finance_receipt_id: SETTLE_RECEIPT,
     provider: 'C6',
     external_id: 'slip-1',
     amount: 10.5,
@@ -369,12 +384,12 @@ async function main() {
     digitable_line: LINE,
     barcode: '33690000000000000000000000000000000000000000',
   });
-  const audited = await queryC6InstallmentBoleto(readOnly.admin as never, COMPANY_A, INSTALLMENT, {
+  const audited = await queryC6InstallmentBoleto(readOnly.admin as never, SETTLE_COMPANY, SETTLE_RECEIPT, {
     allowSimulatedHttp: true,
     settle: false,
     fetchFn: boletoFetch('paid', { n: 0, body: '' }) as never,
     authFetchFn: authFetch() as never,
-    credentials: creds,
+    credentials: settleCreds,
   });
   assert(
     audited.slip?.status === 'PAID' &&
@@ -384,39 +399,42 @@ async function main() {
     'settle:false consulta PAID sem baixa financeira',
   );
 
-  const again = await queryC6InstallmentBoleto(paid.admin as never, COMPANY_A, INSTALLMENT, {
+  const again = await queryC6InstallmentBoleto(paid.admin as never, SETTLE_COMPANY, SETTLE_RECEIPT, {
     allowSimulatedHttp: true,
     fetchFn: boletoFetch('paid', { n: 0, body: '' }) as never,
     authFetchFn: authFetch() as never,
-    credentials: creds,
+    credentials: settleCreds,
   });
   assert(again.settlement?.duplicate === true && paid.tables.cash_movements.length === 1, 'a segunda baixa não duplica o caixa');
 
-  const divergent = memory({});
+  const divergent = memory({ companyId: SETTLE_COMPANY });
+  divergent.tables.company_financial_accounts[0].bank_integration_id = SETTLE_INTEGRATION;
+  divergent.tables.bank_integrations[0].id = SETTLE_INTEGRATION;
+  divergent.tables.finance_receipts[0].id = SETTLE_RECEIPT;
   divergent.tables.bank_charges.push({
     id: 'charge-div',
-    company_id: COMPANY_A,
-    integration_id: 'int-1',
-    finance_receipt_id: INSTALLMENT,
+    company_id: SETTLE_COMPANY,
+    integration_id: SETTLE_INTEGRATION,
+    finance_receipt_id: SETTLE_RECEIPT,
     provider: 'C6',
     external_id: 'slip-1',
     amount: 10.5,
     due_date: '2026-12-20',
     status: 'REGISTERED',
   });
-  const diverged = await queryC6InstallmentBoleto(divergent.admin as never, COMPANY_A, INSTALLMENT, {
+  const diverged = await queryC6InstallmentBoleto(divergent.admin as never, SETTLE_COMPANY, SETTLE_RECEIPT, {
     allowSimulatedHttp: true,
     fetchFn: boletoFetch('divergent', { n: 0, body: '' }) as never,
     authFetchFn: authFetch() as never,
-    credentials: creds,
+    credentials: settleCreds,
   });
   assert(diverged.settlement?.divergent === true && divergent.tables.finance_receipts[0].status === 'pendente', 'valor divergente não baixa');
 
-  const pdf = await fetchC6InstallmentPdf(paid.admin as never, COMPANY_A, INSTALLMENT, {
+  const pdf = await fetchC6InstallmentPdf(paid.admin as never, SETTLE_COMPANY, SETTLE_RECEIPT, {
     allowSimulatedHttp: true,
     fetchFn: boletoFetch('pdf', { n: 0, body: '' }) as never,
     authFetchFn: authFetch() as never,
-    credentials: creds,
+    credentials: settleCreds,
   });
   assert(pdf.ok && pdf.httpStatus === 200 && pdf.bytes?.subarray(0, 4).toString() === '%PDF', 'consulta de PDF simulada devolve os bytes');
 

@@ -1,16 +1,19 @@
 /**
- * Consulta oficial v2. Não grava recebível, caixa ou webhook.
- * CREATED e WAITING_CONFIRMATION não confirmam pagamento.
+ * Consulta oficial v2. CREATED e WAITING_CONFIRMATION não confirmam pagamento.
+ * A gravação financeira só ocorre quando settlementGranted=true e há payments[].
  */
 
 import { decideC6BolepixV2Settlement, type C6BolepixV2Payment } from '@/lib/banking/c6/c6BolepixV2Status';
 
 export type C6BolepixReconciliation = {
-  writesFinance: false;
+  writesFinance: boolean;
   settleCash: boolean;
   status: string;
   paymentType: 'BANK_SLIP' | 'PIX' | null;
   message: string;
+  externalPaymentId: string | null;
+  paymentAmount: string | null;
+  paymentDate: string | null;
 };
 
 export function readC6BolepixV2Payments(body: unknown): Array<C6BolepixV2Payment & { externalPaymentId: string | null }> {
@@ -41,10 +44,17 @@ export function reconcileC6BolepixV2Query(input: {
   integrationId?: string | null;
   receiptId?: string | null;
   settledPaymentIds?: string[] | null;
+  /** true só com settlement_enabled da própria empresa e caminho de baixa ativo. */
+  settlementGranted?: boolean;
 }): C6BolepixReconciliation {
   const expectedCompany = String(input.expectedCompanyId || '');
   const expectedIntegration = String(input.expectedIntegrationId || '');
   const expectedReceipt = String(input.expectedReceiptId || '');
+  const emptyPayment = {
+    externalPaymentId: null as string | null,
+    paymentAmount: null as string | null,
+    paymentDate: null as string | null,
+  };
   if (
     (expectedCompany && input.companyId !== expectedCompany) ||
     (expectedIntegration && input.integrationId !== expectedIntegration) ||
@@ -56,10 +66,19 @@ export function reconcileC6BolepixV2Query(input: {
       status: String(input.status || 'UNKNOWN').toUpperCase(),
       paymentType: null,
       message: 'A consulta não pertence a esta empresa, integração ou parcela.',
+      ...emptyPayment,
     };
   }
   const decision = decideC6BolepixV2Settlement(input);
-  const paymentId = String(input.payments?.find((item) => item.externalPaymentId)?.externalPaymentId || '');
+  const matched = (input.payments || []).find(
+    (item) => item.paymentType === 'BANK_SLIP' || item.paymentType === 'PIX',
+  );
+  const paymentId = String(matched?.externalPaymentId || '');
+  const paymentMeta = {
+    externalPaymentId: paymentId || null,
+    paymentAmount: matched?.amount ? String(matched.amount) : null,
+    paymentDate: matched?.paymentDate ? String(matched.paymentDate).slice(0, 10) : null,
+  };
   if (decision.settleCash && paymentId && (input.settledPaymentIds || []).includes(paymentId)) {
     return {
       writesFinance: false,
@@ -67,23 +86,38 @@ export function reconcileC6BolepixV2Query(input: {
       status: decision.status,
       paymentType: decision.paymentType,
       message: 'Este pagamento já foi conciliado.',
+      ...paymentMeta,
     };
   }
+  const canWrite = decision.settleCash && input.settlementGranted === true && Boolean(paymentId);
   return {
-    writesFinance: false,
+    writesFinance: canWrite,
     settleCash: decision.settleCash,
     status: decision.status,
     paymentType: decision.paymentType,
-    message: decision.message,
+    message: canWrite
+      ? decision.message
+      : decision.settleCash && input.settlementGranted !== true
+        ? 'Pagamento confirmado no C6. A baixa automática desta empresa ainda não está liberada.'
+        : decision.message,
+    ...paymentMeta,
   };
 }
 
+/**
+ * OpenAPI 1.2.0 não descreve o webhook do Bolepix.
+ * A recuperação oficial é GET + listagem com payments[].
+ */
 export function reconcileC6BolepixV2Webhook(): C6BolepixReconciliation {
   return {
     writesFinance: false,
     settleCash: false,
     status: 'UNKNOWN',
     paymentType: null,
-    message: 'O OpenAPI 1.2.0 não descreve o webhook do Bolepix. Nenhuma baixa foi feita.',
+    message:
+      'O OpenAPI 1.2.0 não descreve o webhook do Bolepix. Use a consulta bancária oficial para conciliar.',
+    externalPaymentId: null,
+    paymentAmount: null,
+    paymentDate: null,
   };
 }

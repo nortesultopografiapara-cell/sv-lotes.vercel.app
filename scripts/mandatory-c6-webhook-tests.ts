@@ -5,6 +5,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { POST as rejectUnsignedWebhook } from '../app/api/banking/c6/webhook/route';
+import {
+  C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER,
+  C6_BOLEPIX_V2_SETTLEMENT_RELEASED_RECEIPTS,
+} from '../lib/banking/c6/c6BolepixV2OpenApi';
 import { applyC6SettlementTransaction } from '../lib/banking/c6/c6SettlementTransaction';
 import { processC6WebhookNotification } from '../lib/banking/c6/c6WebhookProcessor';
 import { ensureC6WebhookReceiptToken, isC6WebhookReceiptToken } from '../lib/banking/c6/c6WebhookReceipt';
@@ -15,7 +19,10 @@ function assert(condition: boolean, message: string) {
   if (!condition) throw new Error(message);
 }
 
-const COMPANY = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const ALLOWED = C6_BOLEPIX_V2_SETTLEMENT_RELEASED_RECEIPTS[0];
+const COMPANY = ALLOWED.companyId;
+const INTEGRATION = ALLOWED.integrationId;
+const RECEIPT = C6_BOLEPIX_V2_HOMOLOG_RECEIPT_PLACEHOLDER;
 const OTHER = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const TOKEN = 'a'.repeat(43);
 
@@ -25,15 +32,15 @@ function memory() {
   const tables: Record<string, Row[]> = {
     bank_integrations: [
       {
-        id: 'int-1',
+        id: INTEGRATION,
         company_id: COMPANY,
         provider: 'C6',
         client_id: 'client-a',
         metadata: {
           c6: {
             emission_enabled: true,
-            webhook_enabled: false,
-            settlement_enabled: false,
+            webhook_enabled: true,
+            settlement_enabled: true,
             webhook_receipt_token: TOKEN,
           },
         },
@@ -44,16 +51,16 @@ function memory() {
         id: 'charge-1',
         company_id: COMPANY,
         provider: 'C6',
-        integration_id: 'int-1',
+        integration_id: INTEGRATION,
         financial_account_id: 'fa-1',
-        finance_receipt_id: 'receipt-1',
+        finance_receipt_id: RECEIPT,
         external_id: 'slip-1',
         status: 'REGISTERED',
       },
     ],
     finance_receipts: [
       {
-        id: 'receipt-1',
+        id: RECEIPT,
         company_id: COMPANY,
         tenant_id: COMPANY,
         amount: 10.5,
@@ -62,7 +69,7 @@ function memory() {
         installment_number: 1,
       },
     ],
-    company_financial_accounts: [{ id: 'fa-1', company_id: COMPANY, bank_integration_id: 'int-1' }],
+    company_financial_accounts: [{ id: 'fa-1', company_id: COMPANY, bank_integration_id: INTEGRATION }],
     cash_movements: [],
     bank_webhook_events: [],
     audit_logs: [],
@@ -279,7 +286,7 @@ async function main() {
     company_id: COMPANY,
     type: 'entrada',
     status: 'estornado',
-    metadata: { provider: 'C6', bank_charge_id: 'charge-1', installment_id: 'receipt-1' },
+    metadata: { provider: 'C6', bank_charge_id: 'charge-1', installment_id: RECEIPT },
   });
   const reversedResult = await processC6WebhookNotification(reversed.admin as never, {
     receiptToken: TOKEN,
@@ -315,6 +322,8 @@ async function main() {
   const createdToken = memory();
   const metadata = createdToken.tables.bank_integrations[0].metadata as { c6: Record<string, unknown> };
   delete metadata.c6.webhook_receipt_token;
+  metadata.c6.webhook_enabled = false;
+  metadata.c6.settlement_enabled = false;
   const firstToken = await ensureC6WebhookReceiptToken(createdToken.admin as never, COMPANY);
   const secondToken = await ensureC6WebhookReceiptToken(createdToken.admin as never, COMPANY);
   const stored = createdToken.tables.bank_integrations[0].metadata as { c6: Record<string, unknown> };
