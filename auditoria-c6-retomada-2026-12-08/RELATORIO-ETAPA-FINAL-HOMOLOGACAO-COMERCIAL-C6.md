@@ -82,7 +82,7 @@ EMV oficial (HTTP 201), versionado em `C6_BOLEPIX_V2_HOMOLOG_017_OFFICIAL_PIX_EM
 
 Restauração: no `upsert` de oficial/`bank_charges`, se o receipt for o 017 e Pix estiver vazio, reaplica **somente** esse EMV oficial (não fabrica outro). Preservação merge-on-update impede novo wipe em consultas futuras.
 
-Após o publish desta etapa, uma consulta `purpose=status` no 017 deve repovoar o Pix local sem rebaixar a parcela.
+**Confirmado em Production após `416f6154`:** consulta `purpose=status` repovoou o Pix local do 017 (EMV oficial HTTP 201) sem rebaixar a parcela.
 
 ---
 
@@ -184,7 +184,9 @@ Simulado ≠ homologação real de webhook.
 |---|---|---|
 | Base consolidada | `43419ecd` | `dpl_AZQywDNgaqSh419V1AzarBEMyXEW` Ready |
 | Etapa final (webhook/EMV/carnê) | `142878f8` | `dpl_EjtXpCtp6iCPFv1Nb3LUDTiyxs3x` Ready |
-| Correção listagem Pix + restore 017 | *(SHA seguinte no branch)* | republicação controlada |
+| Listagem Pix + restore 017 | `416f6154` | `dpl_Efr8bGaJrkkFjzBxnRJTpjt1RMXh` Ready · `sv-lotes-vercel-dborebnch.vercel.app` |
+
+Pós-publish: consulta `purpose=status` no 017 restaurou Pix EMV oficial (`hasPix=true`, txid `01XhwNFp…`) **sem** nova liquidação (`settlement=null`).
 
 ---
 
