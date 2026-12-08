@@ -69,6 +69,7 @@ import {
   c6PixCopyPasteFromBankSlip,
 } from '@/lib/banking/c6/c6BolepixContract';
 import { readOfficialC6BankSlip, settleC6PaidSlip, type C6SettlementResult } from '@/lib/banking/c6/c6PaymentSettlement';
+import { restoreC6Homolog017OfficialPixIfMissing } from '@/lib/banking/c6/c6Homolog017PixRestore';
 import { buildC6BankSlipCreateBody } from '@/lib/banking/c6/c6BoletoValidation';
 import type { BankEnvironment } from '@/lib/banking/types';
 
@@ -1277,6 +1278,10 @@ export async function queryC6InstallmentBoleto(
             official,
           })
         : await existingCharge(admin, companyId, installmentId);
+
+    // Recupera EMV oficial do 017 se sync anterior apagou o campo (sem fabricar Pix).
+    await restoreC6Homolog017OfficialPixIfMissing(admin, companyId, installmentId);
+    charge = (await existingCharge(admin, companyId, installmentId)) || charge;
 
     const allowSettle = options?.settle !== false;
     let settlement: C6SettlementResult | null = null;

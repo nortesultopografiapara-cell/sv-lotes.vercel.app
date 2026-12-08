@@ -183,7 +183,8 @@ Simulado ≠ homologação real de webhook.
 | Momento | SHA | Deployment |
 |---|---|---|
 | Base consolidada | `43419ecd` | `dpl_AZQywDNgaqSh419V1AzarBEMyXEW` Ready |
-| Esta etapa | *(commit/publish controlado do patch final)* | confirmar Ready + `api/build-info` |
+| Etapa final (webhook/EMV/carnê) | `142878f8` | `dpl_EjtXpCtp6iCPFv1Nb3LUDTiyxs3x` Ready |
+| Correção listagem Pix + restore 017 | *(SHA seguinte no branch)* | republicação controlada |
 
 ---
 

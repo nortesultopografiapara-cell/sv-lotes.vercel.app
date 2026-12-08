@@ -135,7 +135,38 @@ export function mergeC6BolepixOfficial(
   records: C6BolepixOfficialRecord[],
   companyId: string,
 ): CompanyAsaasChargeResponse[] {
-  const merged = charges.map((charge) => ({ ...charge }));
+  const byReceipt = new Map(
+    records
+      .filter((record) => record.companyId === companyId)
+      .map((record) => [record.financeReceiptId, record] as const),
+  );
+  const merged = charges.map((charge) => {
+    const record = byReceipt.get(charge.installmentId);
+    if (!record) return { ...charge };
+    return {
+      ...charge,
+      bankSlipIdentification: charge.bankSlipIdentification || record.digitableLine,
+      barCode: charge.barCode || record.barCode,
+      nossoNumero: charge.nossoNumero || record.ourNumber,
+      pixCopyPaste: charge.pixCopyPaste || record.pixCopyPaste,
+      pixQrCode: charge.pixQrCode || record.pixQrImage,
+      asaasPaymentId: charge.asaasPaymentId || record.c6Id || '',
+      c6Bolepix: {
+        api: 'v2' as const,
+        externalReferenceId: record.externalReferenceId,
+        bankStatus: record.bankStatus,
+        billingType: record.billingType,
+        pixQrAvailable: Boolean(record.pixQrImage || charge.pixQrCode || charge.pixCopyPaste || record.pixCopyPaste),
+        pixMimeType: record.pixMimeType,
+        pdfAvailable: Boolean(record.pdfSha256),
+        settlementMethod: record.settlementMethod,
+        statusMessage:
+          record.bankStatus && record.bankStatus in C6_BOLEPIX_V2_STATUS_MEANING
+            ? C6_BOLEPIX_V2_STATUS_MEANING[record.bankStatus as keyof typeof C6_BOLEPIX_V2_STATUS_MEANING]
+            : 'Status bancário não reconhecido. Nenhuma baixa foi feita.',
+      },
+    };
+  });
   const seen = new Set(merged.map((charge) => charge.installmentId));
   for (const record of records) {
     if (record.companyId !== companyId) continue;

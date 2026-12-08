@@ -7,7 +7,7 @@ import {
 import { describeC6BolepixV2Outcome } from '@/lib/banking/c6/c6BolepixV2Issue';
 
 const CHARGE_COLUMNS =
-  'id, company_id, customer_id, sale_id, finance_receipt_id, financial_account_id, external_id, amount, due_date, status, barcode, digitable_line, our_number, paid_at, created_at, updated_at';
+  'id, company_id, customer_id, sale_id, finance_receipt_id, financial_account_id, external_id, amount, due_date, status, barcode, digitable_line, our_number, pix_copy_paste, paid_at, created_at, updated_at, metadata';
 
 export function c6BankChargeToResponse(
   row: Record<string, unknown>,
@@ -41,7 +41,7 @@ export function c6BankChargeToResponse(
     bankSlipUrl: null,
     bankSlipIdentification: row.digitable_line ? String(row.digitable_line) : null,
     pixQrCode: null,
-    pixCopyPaste: null,
+    pixCopyPaste: row.pix_copy_paste ? String(row.pix_copy_paste) : null,
     nossoNumero: row.our_number ? String(row.our_number) : null,
     financialAccountId: row.financial_account_id ? String(row.financial_account_id) : null,
     paymentLink: null,

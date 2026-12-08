@@ -597,6 +597,16 @@ async function main() {
     ),
     'allowlist permite liquidar o 017 mesmo com settlement_enabled false',
   );
+  const restoreSrc = fs.readFileSync(
+    path.join(process.cwd(), 'lib/banking/c6/c6Homolog017PixRestore.ts'),
+    'utf8',
+  );
+  assert(
+    restoreSrc.includes('C6_BOLEPIX_V2_HOMOLOG_017_OFFICIAL_PIX_EMV') &&
+      restoreSrc.includes('Não fabrica EMV novo') &&
+      !restoreSrc.includes('settle_company_c6_bank_slip'),
+    'restauração do EMV 017 não liquida e usa só o EMV oficial',
+  );
   assert(
     settlementGates.isC6BolepixV2SettlementReleasedReceipt(
       'f26f2331-1885-4ac6-8d0e-4131cc8a8014',
