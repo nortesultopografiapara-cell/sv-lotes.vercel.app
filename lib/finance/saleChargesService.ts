@@ -5,6 +5,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { listC6ChargesForInstallments } from '@/lib/banking/c6/c6ChargeList';
 import { isC6ProviderCode } from '@/lib/banking/c6/c6EmitGuard';
+import {
+  c6PendingBoletoBatchRefusal,
+  emitC6PendingBoletosWhenReleased,
+  planC6PendingBoletoInstallments,
+} from '@/lib/banking/c6/c6PendingBoletoBatch';
+import { isC6EmissionActivated } from '@/lib/banking/c6/c6EmissionAuthorization';
 import { resolveSaleChargesProvider } from '@/lib/finance/saleChargesProvider';
 import {
   isMissingScheduleGroupColumn,
@@ -439,49 +445,66 @@ export async function generateMissingSaleChargesBatch(
   let skipped = 0;
   const errors: Array<{ installmentId: string; message: string }> = [];
 
-  for (const installmentId of batch) {
-    try {
-      if (providerInfo.provider === 'C6') {
-        errors.push({
+  if (providerInfo.provider === 'C6') {
+    if (!(await isC6EmissionActivated(admin, params.companyId))) {
+      throw new Error(c6PendingBoletoBatchRefusal());
+    }
+    const existingCharges = await listC6ChargesForInstallments(admin, params.companyId, batch);
+    const alreadyIssuedIds = existingCharges
+      .filter((charge) => Boolean(charge.asaasPaymentId))
+      .map((charge) => String(charge.installmentId));
+    const planned = planC6PendingBoletoInstallments({
+      installmentIds: batch,
+      alreadyIssuedIds,
+    });
+    skipped += batch.length - planned.length;
+    const batchResult = await emitC6PendingBoletosWhenReleased({
+      admin,
+      companyId: params.companyId,
+      installmentIds: planned,
+      userId: params.userId,
+    });
+    created += batchResult.created;
+    reused += batchResult.reused;
+    errors.push(...batchResult.errors);
+  } else {
+    for (const installmentId of batch) {
+      try {
+        const before = await listCompanyAsaasChargesForInstallments(admin, params.companyId, [
           installmentId,
-          message: 'Emissão C6 em lote permanece bloqueada. Use o botão da parcela autorizada.',
+        ]);
+        const existing = before[0] || null;
+        const charge = await createCompanyInstallmentCharge(admin, {
+          companyId: params.companyId,
+          installmentId,
+          billingType: 'BOLETO',
+          userId: params.userId,
         });
-        continue;
-      }
-      const before = await listCompanyAsaasChargesForInstallments(admin, params.companyId, [
-        installmentId,
-      ]);
-      const existing = before[0] || null;
-      const charge = await createCompanyInstallmentCharge(admin, {
-        companyId: params.companyId,
-        installmentId,
-        billingType: 'BOLETO',
-        userId: params.userId,
-      });
-      if (
-        existing &&
-        (existing.id === charge.id ||
-          existing.asaasPaymentId === charge.asaasPaymentId)
-      ) {
-        reused += 1;
-      } else {
-        created += 1;
-      }
-    } catch (err) {
-      if (err instanceof CompanyAsaasChargePaidError) {
-        skipped += 1;
-        continue;
-      }
-      if (err instanceof CompanyAsaasIntegrationInactiveError) {
-        throw err;
-      }
-      const message =
-        err instanceof CompanyAsaasCustomerDocumentMissingError
-          ? err.message
-          : err instanceof Error
+        if (
+          existing &&
+          (existing.id === charge.id ||
+            existing.asaasPaymentId === charge.asaasPaymentId)
+        ) {
+          reused += 1;
+        } else {
+          created += 1;
+        }
+      } catch (err) {
+        if (err instanceof CompanyAsaasChargePaidError) {
+          skipped += 1;
+          continue;
+        }
+        if (err instanceof CompanyAsaasIntegrationInactiveError) {
+          throw err;
+        }
+        const message =
+          err instanceof CompanyAsaasCustomerDocumentMissingError
             ? err.message
-            : 'Erro ao gerar cobrança';
-      errors.push({ installmentId, message });
+            : err instanceof Error
+              ? err.message
+              : 'Erro ao gerar cobrança';
+        errors.push({ installmentId, message });
+      }
     }
   }
 

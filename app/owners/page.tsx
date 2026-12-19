@@ -220,15 +220,17 @@ export default function OwnersPage() {
     setModalOpen(true);
 
     try {
-      const headers = await getOwnersApiAuthHeaders();
-      const res = await fetch(
-        `/api/users/${owner.id}/owner-project-access?callerUserId=${encodeURIComponent(user?.id || '')}`,
-        { headers, credentials: 'same-origin' },
-      );
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Falha ao carregar acessos');
+      const impersonatingTenantId = getImpersonatingTenantId(user?.role);
+      const tenantId = user?.tenant_id || user?.company_id;
+      const json = await callOwnersApi({
+        method: 'GET',
+        path: owner.id,
+        callerUserId: user?.id || '',
+        tenantId,
+        impersonatingTenantId,
+      });
       setEntries(
-        (json.access || []).map((row: AccessEntry) => ({
+        ((json.access || []) as AccessEntry[]).map((row) => ({
           project_id: row.project_id,
           can_view_dashboard: row.can_view_dashboard !== false,
           can_view_map: row.can_view_map !== false,
@@ -263,21 +265,19 @@ export default function OwnersPage() {
       const tenantId = user.tenant_id || user.company_id;
 
       if (modalMode === 'access' && selectedOwner) {
-        const headers = await getOwnersApiAuthHeaders();
-        const res = await fetch(`/api/users/${selectedOwner.id}/owner-project-access`, {
-          method: 'PUT',
-          headers,
-          credentials: 'same-origin',
-          body: JSON.stringify({
-            callerUserId: user.id,
-            tenantId: impersonatingTenantId || tenantId,
-            entries,
-          }),
+        await callOwnersApi({
+          method: 'PATCH',
+          path: selectedOwner.id,
+          callerUserId: user.id,
+          tenantId,
+          impersonatingTenantId,
+          body: { entries },
         });
-        const json = await res.json();
-        if (!res.ok) throw new Error(json.error || 'Falha ao salvar acessos');
+        setError('');
+        setApiDebugError('');
         setMessage('Acesso por empreendimento atualizado.');
         await loadOwners();
+        closeModal();
         return;
       }
 
@@ -432,8 +432,15 @@ export default function OwnersPage() {
       </div>
 
       {error ? (
-        <div className="mb-4 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
-          {error}
+        <div className="mb-4 flex flex-col gap-3 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300 sm:flex-row sm:items-center sm:justify-between">
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => void loadOwners()}
+            className="inline-flex shrink-0 items-center justify-center rounded-lg border border-red-400/40 bg-red-500/15 px-3 py-1.5 text-xs font-medium text-red-100 hover:bg-red-500/25"
+          >
+            Tentar novamente
+          </button>
         </div>
       ) : null}
 
@@ -463,7 +470,20 @@ export default function OwnersPage() {
             {filteredOwners.length === 0 ? (
               <tr>
                 <td colSpan={6} className="px-4 py-8 text-center text-[var(--color-text-muted)]">
-                  Nenhum sócio/proprietário cadastrado.
+                  {error ? (
+                    <div className="flex flex-col items-center gap-3">
+                      <span>Não foi possível carregar os sócios/proprietários.</span>
+                      <button
+                        type="button"
+                        onClick={() => void loadOwners()}
+                        className="inline-flex items-center rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-xs font-medium text-[var(--color-text)] hover:bg-[var(--color-bg)]"
+                      >
+                        Tentar novamente
+                      </button>
+                    </div>
+                  ) : (
+                    'Nenhum sócio/proprietário cadastrado.'
+                  )}
                 </td>
               </tr>
             ) : (

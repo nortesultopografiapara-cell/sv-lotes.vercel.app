@@ -66,7 +66,7 @@ export const C6_BOLEPIX_V2_CONFIG_WRITES_ENABLED = true as const;
  * false = mantém allowlist/homologação controlada.
  * true = emissão por empresa com emission_enabled (sem UUID no código),
  * preservando archived receipts, referências bloqueadas e allowlist de sweep.
- * Não liga emissão sozinho e não libera lote.
+ * Não liga emissão sozinho; lote e individual exigem emission_enabled da empresa.
  */
 export const C6_BOLEPIX_V2_COMMERCIAL_MODE: boolean = true;
 
@@ -379,10 +379,14 @@ export function describeC6BolepixPanel(input: {
   pixConfigured: boolean;
   activationRequested: boolean;
   testParcelNamed: boolean;
+  /** true quando metadata.c6.emission_enabled + credenciais/conta da empresa. */
+  emissionEnabled?: boolean;
 }): { phase: C6BolepixPanelPhase; label: string; postAllowed: boolean; detail: string } {
   const ready =
     input.integrationPresent && input.credentialsPresent && input.beneficiaryLinked && input.pixConfigured;
   const released = isC6BolepixV2LiveRelease(input.companyId, input.integrationId);
+  const commercialReady =
+    C6_BOLEPIX_V2_COMMERCIAL_MODE === true && input.emissionEnabled === true && ready;
   const decision = evaluateC6BolepixV2ControlledEmission({
     companyId: input.companyId,
     integrationId: input.integrationId,
@@ -392,7 +396,8 @@ export function describeC6BolepixPanel(input: {
     credentialsPresent: input.credentialsPresent,
     migrationConfirmed: true,
     reservationReady: true,
-    adminAuthorized: input.activationRequested,
+    adminAuthorized:
+      C6_BOLEPIX_V2_COMMERCIAL_MODE === true ? commercialReady : input.activationRequested,
     testParcelNamed: input.testParcelNamed,
   });
   if (!ready) {
@@ -403,12 +408,39 @@ export function describeC6BolepixPanel(input: {
       detail: 'Emissão bloqueada por segurança.',
     };
   }
-  if (decision.postAllowed) {
+  if (commercialReady && decision.postAllowed) {
+    return {
+      phase: 'emissao_operacional',
+      label: 'Emissão comercial autorizada',
+      postAllowed: true,
+      detail:
+        'Emissão individual e em lote liberadas para esta empresa. Outras empresas permanecem desligadas.',
+    };
+  }
+  if (decision.postAllowed && !C6_BOLEPIX_V2_COMMERCIAL_MODE) {
     return {
       phase: 'emissao_operacional',
       label: 'Emissão autorizada para homologação',
       postAllowed: true,
       detail: 'Somente a entrada autorizada pode ser emitida. As demais parcelas e o lote continuam bloqueados.',
+    };
+  }
+  if (C6_BOLEPIX_V2_COMMERCIAL_MODE === true) {
+    if (input.activationRequested) {
+      return {
+        phase: 'aguardando_autorizacao',
+        label: 'Aguardando autorização comercial',
+        postAllowed: false,
+        detail:
+          'Pedido registrado. A emissão individual e em lote liberam só após a autorização administrativa desta empresa.',
+      };
+    }
+    return {
+      phase: 'aguardando_autorizacao',
+      label: 'Emissão desativada',
+      postAllowed: false,
+      detail:
+        'Informe a senha do administrador principal e solicite a ativação. A emissão comercial depende da autorização desta empresa.',
     };
   }
   if (released && !input.testParcelNamed) {

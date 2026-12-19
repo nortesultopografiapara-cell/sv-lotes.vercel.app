@@ -174,7 +174,7 @@ export function ChargeInstallmentActions({
   if (outboundBlocked) {
     return (
       <span className="text-[10px] text-[var(--text-muted)]">
-        Emissão bloqueada na homologação
+        Emissão bloqueada neste ambiente
       </span>
     );
   }
@@ -403,7 +403,7 @@ export function ChargeInstallmentActions({
         ) : null}
         {c6.showGenerate && !c6EmitAuthorized ? (
           <p className="max-w-md text-right text-[10px] leading-snug text-[var(--text-muted)]">
-            Emissão bloqueada nesta homologação.
+            Emissão bloqueada: empresa sem autorização comercial C6 ou parcela inelegível.
           </p>
         ) : null}
         {charge?.c6Attempt?.prepared ? (

@@ -79,8 +79,12 @@ export function c6BolepixV2MayCallBank(
   integrationId: string,
   simulated: boolean,
   receiptId?: string,
+  options?: { commercialActivated?: boolean },
 ): boolean {
   if (simulated) return true;
+  if (options?.commercialActivated === true) {
+    return Boolean(String(companyId || '').trim() && String(integrationId || '').trim());
+  }
   return isC6BolepixV2LiveReceipt(companyId, integrationId, receiptId || '');
 }
 

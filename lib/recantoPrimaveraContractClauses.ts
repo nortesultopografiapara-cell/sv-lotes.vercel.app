@@ -118,14 +118,14 @@ function buildPaymentTableHtml(ctx: RecantoPrimaveraContractContext): string {
   );
 
   const saldoLine = ctx.separateSignalSchedule
-    ? `${ctx.valorSaldoParceladoFmt}, em ${ctx.qtdParcelas} parcelas do lote, em cronograma separado do SINAL`
+    ? `${ctx.valorSaldoParceladoFmt}, em ${ctx.lotParcelamentoClauseText || `${ctx.qtdParcelas} parcelas do lote`}, em cronograma separado do SINAL`
     : hasBalloon
     ? `${ctx.valorSaldoParceladoFmt}, em ${ctx.qtdParcelas} parcelas mensais (base ${ctx.valorParcelaBaseFmt}), com parcelas balão discriminadas no Quadro Financeiro`
-    : ctx.hasResidualInstallment
+    : ctx.lotParcelamentoClauseText
+      ? `${ctx.valorSaldoParceladoFmt}, em ${ctx.lotParcelamentoClauseText}`
+      : ctx.hasResidualInstallment
       ? `${ctx.valorSaldoParceladoFmt}, em ${ctx.qtdParcelas} parcelas mensais de ${ctx.valorParcelaBaseFmt} e uma parcela final de ajuste de ${ctx.valorResidualFmt}`
-      : ctx.installmentDefinitionMode === 'FIXED_AMOUNT' && ctx.lotParcelamentoClauseText
-        ? `${ctx.valorSaldoParceladoFmt}, em ${ctx.lotParcelamentoClauseText}`
-        : ctx.hasSignalRemaining
+      : ctx.hasSignalRemaining
           ? `${ctx.valorSaldoParceladoFmt}, em ${ctx.qtdParcelas} parcelas mensais (base ${ctx.valorParcelaBaseFmt})`
           : `${ctx.valorSaldoParceladoFmt}, em ${ctx.qtdParcelas} parcelas mensais de ${ctx.valorParcelaFmt} FIXAS`;
 

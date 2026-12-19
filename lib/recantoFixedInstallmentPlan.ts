@@ -226,18 +226,43 @@ export function formatRecantoLotInstallmentPreview(plan: RecantoLotInstallmentPl
   };
 }
 
+function formatBrlAmount(value: number): string {
+  return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value);
+}
+
+/**
+ * Descreve os valores já confirmados, na ordem das parcelas.
+ * Diferença de até R$ 1,00 na última parcela é ajuste de centavos.
+ * Diferença maior é parcela final de ajuste.
+ */
+export function describeConfirmedInstallmentAmounts(amounts: number[]): string {
+  const values = amounts
+    .map((value) => Math.round((Number(value) || 0) * 100) / 100)
+    .filter((value) => Number.isFinite(value));
+  if (values.length === 0) return '';
+  const first = values[0] ?? 0;
+  const last = values[values.length - 1] ?? first;
+  const allEqual = values.every((value) => Math.abs(value - first) <= 0.009);
+  if (allEqual) {
+    return `${values.length} parcelas mensais de ${formatBrlAmount(first)}`;
+  }
+  const head = values.slice(0, -1);
+  const headEqual = head.every((value) => Math.abs(value - first) <= 0.009);
+  if (!headEqual || head.length === 0) {
+    const total = Math.round(values.reduce((sum, value) => sum + Math.round(value * 100), 0)) / 100;
+    return `${values.length} parcelas conforme o cronograma financeiro confirmado, no total de ${formatBrlAmount(total)}`;
+  }
+  if (last + 1 < first) {
+    return `${head.length} parcelas mensais de ${formatBrlAmount(first)} e uma parcela final de ajuste no valor de ${formatBrlAmount(last)}`;
+  }
+  return `${values.length} parcelas mensais, sendo ${head.length} de ${formatBrlAmount(first)} e a última de ${formatBrlAmount(last)}`;
+}
+
 /** Texto contratual do parcelamento do imóvel (sem sinal). */
 export function buildRecantoLotParcelamentoClauseText(plan: RecantoLotInstallmentPlan): string {
-  const fmt = (n: number) =>
-    new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(n);
-  if (plan.regularCount <= 0) return '';
-  if (plan.hasResidual) {
-    return `${plan.regularCount} parcelas mensais de ${fmt(plan.regularAmount)} e uma parcela final de ajuste no valor de ${fmt(plan.residualAmount)}.`;
-  }
-  if (plan.mode === 'FIXED_AMOUNT') {
-    return `${plan.regularCount} parcelas mensais de ${fmt(plan.regularAmount)}.`;
-  }
-  return `${plan.regularCount} parcelas mensais de ${fmt(plan.regularAmount)} (valores com eventual ajuste de centavos na última parcela).`;
+  if (plan.baseAmounts.length === 0) return '';
+  const text = describeConfirmedInstallmentAmounts(plan.baseAmounts);
+  return text ? `${text}.` : '';
 }
 
 /** Snapshot para colunas sales.* do parcelamento Recanto (create/edit). */

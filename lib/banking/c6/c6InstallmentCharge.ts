@@ -38,6 +38,7 @@ import {
   C6_BOLEPIX_PREPARED_EMISSION_HELD,
   C6_BOLEPIX_PREPARED_HOLD_MESSAGE,
   C6_BOLEPIX_V2_BLOCK_QUERY_SETTLEMENT,
+  C6_BOLEPIX_V2_COMMERCIAL_MODE,
   isC6BolepixV2ArchivedReceipt,
   isC6BolepixV2BlockedReference,
   isC6BolepixV2HomologBankSlipOnly,
@@ -653,12 +654,19 @@ export async function emitC6InstallmentBoleto(
     );
     prepared = { body: withPix.body, endpoint: withPix.endpoint, pixKey: withPix.pixKey };
   }
+  const commercialActivated =
+    live &&
+    C6_BOLEPIX_V2_COMMERCIAL_MODE === true &&
+    (await isC6EmissionActivated(admin, companyId));
   const activationGranted =
     !live ||
+    commercialActivated ||
     (isC6BolepixV2LiveReceipt(companyId, clean(integration.id), installmentId) &&
       readC6BolepixActivationRequested(integration.metadata));
   if (live && !activationGranted) {
-    throw new C6EmissionNotHomologatedError();
+    throw new C6EmissionNotHomologatedError(
+      'Emissão C6 desativada para esta empresa. Ative a emissão comercial da integração C6.',
+    );
   }
   let credentials = options?.credentials
     ? { ...options.credentials, integrationId: clean(integration.id) }

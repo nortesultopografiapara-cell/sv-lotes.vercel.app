@@ -20,6 +20,12 @@ import {
 import type { LotFormConfirmPayload } from '@/components/map/CustomerLotFormModal';
 import { buyerSnapshotFromForm, isBuyerLegalEntity } from '@/lib/buyerLegalEntity';
 import {
+  classifyLegacySchedule,
+  LEGACY_CLASSIFICATION_SAVED_MESSAGE,
+  LegacySchedulePreviewError,
+  legacyClassificationPreviewMessage,
+} from '@/lib/finance/legacyScheduleClassification';
+import {
   isMissingScheduleGroupColumn,
   mergeScheduleGroups,
   SEPARATE_SIGNAL_RECALC_BLOCKED_MESSAGE,
@@ -46,6 +52,12 @@ import {
   saleEditShouldRewriteReceipts,
 } from '@/lib/saleEditFinanceRecalc';
 import { parseCurrencyBRLNumber } from '@/lib/currencyBrl';
+import {
+  SALE_EDIT_ACCOUNT_ONLY_NO_REGEN_MESSAGE,
+  SALE_EDIT_SIGNED_CONTRACT_PRESERVE_MESSAGE,
+  saleEditIsFinancialAccountOnlyChange,
+  shouldMarkContractNeedsRegenerateAfterSaleEdit,
+} from '@/lib/saleEditContractIntegrity';
 import {
   DEFAULT_INSTALLMENT_CORRECTION_TYPE,
   normalizeInstallmentCorrectionType,
@@ -406,6 +418,11 @@ export async function updateSaleFromEdit(
   financeChanged: boolean;
   dueDateOnly?: boolean;
   needsRegenerarMarked?: boolean;
+  legacyClassificationApplied?: boolean;
+  financialAccountOnly?: boolean;
+  contractMarkedForRegen?: boolean;
+  preserveSignedDocument?: boolean;
+  message?: string | null;
 }> {
   const { lot, tenantId, userId, data, saleBefore, customerBefore, customerId } =
     params;
@@ -674,6 +691,65 @@ export async function updateSaleFromEdit(
     && rewriteReceipts
   ) {
     throw new Error(SEPARATE_SIGNAL_RECALC_BLOCKED_MESSAGE);
+  }
+  if (rewriteReceipts) {
+    const classification = classifyLegacySchedule({
+      totalCents: Math.round(Number(saleBefore.total_value ?? saleBefore.agreed_price ?? 0) * 100),
+      downPaymentCents: Math.round(Number(saleBefore.down_payment ?? 0) * 100),
+      signalPaidAtSaleCents: saleBefore.signal_paid_at_sale == null || String(saleBefore.signal_paid_at_sale).trim() === ''
+        ? null
+        : Math.round(Number(saleBefore.signal_paid_at_sale) * 100),
+      signalContractCents: saleBefore.signal_contract_value == null || String(saleBefore.signal_contract_value).trim() === ''
+        ? null
+        : Math.round(Number(saleBefore.signal_contract_value) * 100),
+      receipts: groupedRows.map((row) => ({
+        id: row.id,
+        installmentNumber: Number(row.installment_number),
+        amountCents: Math.round(Number(row.amount ?? 0) * 100),
+        scheduleGroup: row.schedule_group ?? null,
+        status: row.status ?? null,
+      })),
+    });
+    if (classification.status === 'blocked') {
+      throw new Error(classification.message);
+    }
+    if (classification.status === 'ready') {
+      if (data.confirm_legacy_schedule_classification !== true) {
+        throw new LegacySchedulePreviewError(
+          legacyClassificationPreviewMessage(classification),
+          classification.assignments,
+        );
+      }
+      const atomic = await supabase.rpc('apply_sale_edit_finance', {
+        p_sale_id: saleId,
+        p_sale_patch: {},
+        p_updates: classification.assignments.map((row) => ({
+          id: row.id,
+          schedule_group: row.group,
+        })),
+        p_delete_ids: [],
+        p_inserts: [],
+      });
+      const payload = (atomic.data || {}) as { ok?: boolean; message?: string };
+      const rawError = String(atomic.error?.message || '');
+      const errorCode = String((atomic.error as { code?: string } | null)?.code || '');
+      const missing = errorCode === 'PGRST202' || /schema cache|could not find the function/i.test(rawError);
+      if (atomic.error || payload.ok !== true) {
+        throw new Error(
+          missing
+            ? 'A gravação segura da edição ainda não está visível para o aplicativo. Nenhuma parcela foi alterada.'
+            : String(payload.message || rawError || 'A identificação das parcelas não foi concluída. Nenhuma parcela foi alterada.'),
+        );
+      }
+      return {
+        contractId: lot.contractId || null,
+        financeChanged: false,
+        legacyClassificationApplied: true,
+        contractMarkedForRegen: false,
+        preserveSignedDocument: false,
+        message: LEGACY_CLASSIFICATION_SAVED_MESSAGE,
+      };
+    }
   }
   let separatedPlan: ReturnType<typeof planSeparatedSignalScheduleEdit> | null = null;
   let preparedPayloads: ReturnType<typeof buildSaleEditFinancePayloads> | null = null;
@@ -1110,11 +1186,53 @@ async function protectedFinanceReceiptIds(
     }
   }
 
-  await supabase
-    .from('contracts')
-    .update({ needs_regenerar: true })
-    .eq('sale_id', saleId)
-    .in('status', ['ativo', 'active', 'assinado']);
+  let currentContract: {
+    id: string;
+    status?: string | null;
+    signature_status?: string | null;
+    pdf_signed_url?: string | null;
+    needs_regenerar?: boolean | null;
+  } | null = null;
+  {
+    const current = await supabase
+      .from('contracts')
+      .select('id, status, signature_status, pdf_signed_url, needs_regenerar')
+      .eq('sale_id', saleId)
+      .eq('is_current', true)
+      .maybeSingle();
+    if (!current.error && current.data) {
+      currentContract = current.data;
+    } else {
+      const fallback = await supabase
+        .from('contracts')
+        .select('id, status, signature_status, pdf_signed_url, needs_regenerar')
+        .eq('sale_id', saleId)
+        .in('status', ['ativo', 'active', 'assinado', 'signed'])
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      currentContract = fallback.data || null;
+    }
+  }
+
+  const financialAccountOnly = saleEditIsFinancialAccountOnlyChange({
+    saleBefore: saleBefore as Record<string, unknown>,
+    form: data as unknown as Record<string, unknown>,
+  });
+  const markNeedsRegenerar = shouldMarkContractNeedsRegenerateAfterSaleEdit({
+    contract: currentContract,
+    saleBefore: saleBefore as Record<string, unknown>,
+    form: data as unknown as Record<string, unknown>,
+  });
+
+  if (markNeedsRegenerar && currentContract?.id) {
+    await supabase
+      .from('contracts')
+      .update({ needs_regenerar: true })
+      .eq('id', currentContract.id)
+      .eq('sale_id', saleId)
+      .in('status', ['ativo', 'active']);
+  }
 
   const { error: blockErr } = await supabase
     .from('blocks')
@@ -1169,7 +1287,12 @@ async function protectedFinanceReceiptIds(
     /* optional */
   }
 
-  console.log('EDIT_SALE_SUCCESS', { saleId, financeChanged });
+  console.log('EDIT_SALE_SUCCESS', {
+    saleId,
+    financeChanged,
+    financialAccountOnly,
+    markNeedsRegenerar,
+  });
 
   const lotCtx = lotAuditContextFromBlock(
     { id: lot.id, project_id: lot.project_id },
@@ -1231,7 +1354,25 @@ async function protectedFinanceReceiptIds(
     });
   }
 
-  return { contractId: lot.contractId || null, financeChanged };
+  return {
+    contractId: lot.contractId || currentContract?.id || null,
+    financeChanged,
+    financialAccountOnly,
+    contractMarkedForRegen: markNeedsRegenerar,
+    preserveSignedDocument: Boolean(
+      currentContract &&
+        (String(currentContract.status || '').toLowerCase() === 'assinado' ||
+          String(currentContract.signature_status || '').toUpperCase() === 'SIGNED' ||
+          String(currentContract.pdf_signed_url || '').trim()),
+    ),
+    message: financialAccountOnly
+      ? currentContract &&
+        (String(currentContract.status || '').toLowerCase() === 'assinado' ||
+          String(currentContract.pdf_signed_url || '').trim())
+        ? SALE_EDIT_SIGNED_CONTRACT_PRESERVE_MESSAGE
+        : SALE_EDIT_ACCOUNT_ONLY_NO_REGEN_MESSAGE
+      : null,
+  };
 }
 
 function customerAuditHasChanges(

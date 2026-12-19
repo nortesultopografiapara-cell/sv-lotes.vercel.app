@@ -291,11 +291,58 @@ export async function requestC6BolepixCompanyActivation(
       module: 'FINANCE',
       action: 'C6_BOLEPIX_ACTIVATION_REQUESTED',
       reference_id: row.id,
-      description: 'Administrador autorizou a entrada de homologação desta empresa. As demais parcelas continuam bloqueadas.',
+      description:
+        'Administrador registrou pedido de ativação C6 desta empresa. A emissão real permanece desligada até a autorização comercial.',
     });
   } catch (auditError) {
     console.warn('[c6 emission] audit', auditError);
   }
+}
+
+/**
+ * Liberação comercial individual: emission + settlement + webhook da própria empresa.
+ * Não usa UUID de recebível. Não afeta outras empresas.
+ */
+export async function grantC6CompanyCommercialEmission(
+  admin: SupabaseClient,
+  companyId: string,
+): Promise<{ emissionEnabled: boolean; settlementEnabled: boolean; webhookEnabled: boolean }> {
+  if (C6_BOLEPIX_V2_COMMERCIAL_MODE !== true) {
+    throw new Error('Modo comercial C6 desligado no código compilado.');
+  }
+  await setC6CompanyEmissionEnabled(admin, companyId, true);
+  await setC6CompanySettlementEnabled(admin, companyId, true);
+  await setC6CompanyWebhookEnabled(admin, companyId, true);
+  const row = await loadOwnC6Integration(admin, companyId);
+  if (row && !readC6BolepixActivationRequested(row.metadata)) {
+    await admin
+      .from('bank_integrations')
+      .update({
+        metadata: metadataWithActivationRequest(row.metadata, true),
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', row.id)
+      .eq('company_id', companyId)
+      .eq('provider', 'C6');
+  }
+  try {
+    await admin.from('audit_logs').insert({
+      tenant_id: companyId,
+      company_id: companyId,
+      module: 'FINANCE',
+      action: 'C6_COMMERCIAL_EMISSION_GRANTED',
+      reference_id: row?.id || null,
+      description:
+        'Administrador liberou emissão, conciliação e webhook C6 desta empresa no modo comercial.',
+    });
+  } catch (auditError) {
+    console.warn('[c6 emission] audit', auditError);
+  }
+  return {
+    emissionEnabled: true,
+    settlementEnabled: true,
+    webhookEnabled: true,
+  };
 }
 
 export async function clearC6BolepixActivationRequest(

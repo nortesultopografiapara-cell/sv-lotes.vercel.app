@@ -268,10 +268,8 @@ export async function resolveOwnersRequestCaller(
     authConfigError: configError || null,
   });
 
-  let authUserId = user?.id || callerUserIdFromClient;
-
-  if (!authUserId) {
-    logOwnersAuthDebug('reject', { reason: 'missing_auth_user_and_callerUserId' });
+  if (!user?.id) {
+    logOwnersAuthDebug('reject', { reason: 'missing_session_user' });
     return {
       ok: false,
       error: OWNERS_SESSION_EXPIRED_MESSAGE,
@@ -279,10 +277,12 @@ export async function resolveOwnersRequestCaller(
     };
   }
 
-  if (user?.id && callerUserIdFromClient && user.id !== callerUserIdFromClient) {
+  const authUserId = user.id;
+
+  if (callerUserIdFromClient && authUserId !== callerUserIdFromClient) {
     logOwnersAuthDebug('reject', {
       reason: 'session_caller_mismatch',
-      sessionUserId: user.id,
+      sessionUserId: authUserId,
       callerUserIdFromClient,
     });
     return {
@@ -432,16 +432,11 @@ export async function resolveOwnersAdminContext(
   }
 
   const callerTenantId = resolveUsersTenantId(caller);
-  let tenantId = tenantIdOverride || callerTenantId;
-
-  if (impersonatingTenantId && isPlatformAdmin(callerRole)) {
-    tenantId = impersonatingTenantId;
-  }
+  const platformAdmin = isPlatformAdmin(callerRole);
 
   if (
     tenantIdOverride &&
-    callerTenantId &&
-    !isPlatformAdmin(callerRole) &&
+    !platformAdmin &&
     tenantIdOverride !== callerTenantId
   ) {
     return {
@@ -449,6 +444,12 @@ export async function resolveOwnersAdminContext(
       error: 'Empresa informada não confere com o administrador logado.',
       status: 403,
     };
+  }
+
+  let tenantId = platformAdmin ? tenantIdOverride || callerTenantId : callerTenantId;
+
+  if (impersonatingTenantId && platformAdmin) {
+    tenantId = impersonatingTenantId;
   }
 
   if (!tenantId) {

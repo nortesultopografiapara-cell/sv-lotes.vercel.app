@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server';
 import { authorizeTenantBilling } from '@/lib/tenantBillingAuth';
-import { isC6EmissionActivated } from '@/lib/banking/c6/c6EmissionAuthorization';
+import {
+  isC6EmissionActivated,
+  isC6SettlementActivated,
+} from '@/lib/banking/c6/c6EmissionAuthorization';
 import { isC6BolepixV2CompanyReleased, isC6BolepixV2ReceiptCandidate } from '@/lib/banking/c6/c6BolepixV2OpenApi';
 import { C6EmissionNotHomologatedError } from '@/lib/banking/c6/c6EmitGuard';
 import {
@@ -66,7 +69,31 @@ export async function GET(request: Request) {
       const result = await consultC6BolepixSituation(auth.admin, auth.tenantId, installmentId);
       return NextResponse.json(result);
     }
-    // status/situation/default = consulta sem baixa. Liquidação automática fica no webhook/sweep.
+    /**
+     * recover = atualização/recuperação comercial (mesmo motor do cron).
+     * Exige settlement_enabled. Origem = sweep (não declara webhook).
+     */
+    if (purpose === 'recover') {
+      if (!(await isC6SettlementActivated(auth.admin, auth.tenantId))) {
+        return NextResponse.json(
+          { error: 'Conciliação C6 desativada para esta empresa.' },
+          { status: 403 },
+        );
+      }
+      const result = await queryC6InstallmentBoleto(auth.admin, auth.tenantId, installmentId, {
+        settle: true,
+        settlementSource: 'sweep',
+      });
+      const paid = result.settlement?.paid === true;
+      const duplicate = result.settlement?.duplicate === true;
+      return NextResponse.json({
+        ...result,
+        settlementSource: 'sweep',
+        recovered: paid && !duplicate,
+        duplicate,
+      });
+    }
+    // status/default = consulta sem baixa. Liquidação automática fica no webhook/sweep/recover.
     const settle = purpose === 'settle';
     const result = await queryC6InstallmentBoleto(auth.admin, auth.tenantId, installmentId, {
       settle,

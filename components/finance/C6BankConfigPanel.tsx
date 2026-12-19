@@ -239,11 +239,18 @@ export function C6BankConfigPanel({ readOnlyDemo = false }: { readOnlyDemo?: boo
     setError('');
     setInfo('');
     try {
+      const commercial = config?.commercialMode === true;
+      const body = commercial
+        ? {
+            password,
+            mode: enabled ? 'grant' : 'revoke',
+          }
+        : { enabled, password };
       const res = await fetch('/api/banking/c6/emission', {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabled, password }),
+        body: JSON.stringify(body),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Não foi possível atualizar a emissão');
@@ -251,8 +258,12 @@ export function C6BankConfigPanel({ readOnlyDemo = false }: { readOnlyDemo?: boo
       setPassword('');
       setInfo(
         enabled
-          ? 'Autorização registrada para a entrada de homologação desta empresa. As outras parcelas e a emissão em lote continuam bloqueadas.'
-          : 'Autorização cancelada. A entrada de homologação volta a ficar bloqueada.',
+          ? commercial
+            ? 'Emissão comercial autorizada para esta empresa. Individual e lote liberados. Outras empresas permanecem desligadas.'
+            : 'Autorização registrada para a entrada de homologação desta empresa. As outras parcelas e a emissão em lote continuam bloqueadas.'
+          : commercial
+            ? 'Emissão comercial desligada para esta empresa.'
+            : 'Autorização cancelada. A entrada de homologação volta a ficar bloqueada.',
       );
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause.message : 'Não foi possível atualizar a emissão');
@@ -361,6 +372,7 @@ export function C6BankConfigPanel({ readOnlyDemo = false }: { readOnlyDemo?: boo
       String(config?.companyId || ''),
       String(config?.id || ''),
     ),
+    emissionEnabled: config?.emissionEnabled === true,
   });
 
   return (
@@ -661,7 +673,13 @@ export function C6BankConfigPanel({ readOnlyDemo = false }: { readOnlyDemo?: boo
         </button>
         <button
           type="button"
-          onClick={() => void toggleEmission(!config?.bolepixActivationRequested)}
+          onClick={() =>
+            void toggleEmission(
+              config?.commercialMode === true
+                ? !config?.emissionEnabled
+                : !config?.bolepixActivationRequested,
+            )
+          }
           disabled={
             readOnlyDemo ||
             persistBlocked ||
@@ -673,15 +691,19 @@ export function C6BankConfigPanel({ readOnlyDemo = false }: { readOnlyDemo?: boo
             !config.hasClientSecret ||
             !config.hasCertificate ||
             !pixConfigured ||
-            emissionPending.length > 0
+            (config?.commercialMode === true ? false : emissionPending.length > 0)
           }
           className="rounded-lg border border-[var(--border-color)] px-3 py-1.5 text-xs font-bold text-[var(--text-primary)] disabled:opacity-50"
         >
           {togglingEmission
             ? 'Atualizando'
-            : config?.bolepixActivationRequested
-              ? 'Cancelar solicitação'
-              : 'Ativar emissão desta empresa'}
+            : config?.commercialMode === true
+              ? config?.emissionEnabled
+                ? 'Desligar emissão comercial'
+                : 'Autorizar emissão comercial'
+              : config?.bolepixActivationRequested
+                ? 'Cancelar solicitação'
+                : 'Ativar emissão desta empresa'}
         </button>
         <div className="w-full space-y-1 text-xs text-[var(--text-muted)]">
           <p>

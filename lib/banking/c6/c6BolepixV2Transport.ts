@@ -29,10 +29,7 @@ import {
   planC6BolepixV2PaymentListWindow,
   type C6BolepixV2ListQuery,
 } from '@/lib/banking/c6/c6BolepixV2List';
-import {
-  C6_BOLEPIX_V2_SPEC_VERSION,
-  isC6BolepixV2LiveReceipt,
-} from '@/lib/banking/c6/c6BolepixV2OpenApi';
+import { C6_BOLEPIX_V2_SPEC_VERSION } from '@/lib/banking/c6/c6BolepixV2OpenApi';
 import { c6BolepixV2Endpoint, redactC6BolepixV2Body } from '@/lib/banking/c6/c6BolepixV2Issue';
 import {
   assertC6BolepixV2Reference,
@@ -273,10 +270,8 @@ export async function postC6BolepixV2Charge(params: {
       now: params.now,
     });
   }
-  if (
-    params.activationGranted !== true ||
-    !isC6BolepixV2LiveReceipt(params.companyId, params.integrationId, params.receiptId || '')
-  ) {
+  // activationGranted já concentra LiveReceipt (homolog) ou emission_enabled (comercial).
+  if (params.activationGranted !== true) {
     throw new C6BolepixV2LiveDisabledError();
   }
   const creds = params.credentials;

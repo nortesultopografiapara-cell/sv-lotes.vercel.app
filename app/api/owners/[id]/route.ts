@@ -14,6 +14,54 @@ import {
 
 export const runtime = 'nodejs';
 
+export async function GET(
+  request: Request,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  logSupabaseConfigDebug('API GET /api/owners/[id]');
+
+  const { client: admin } = createAdminSupabase();
+  if (!admin) {
+    return NextResponse.json({ error: 'Service role não configurada.' }, { status: 500 });
+  }
+
+  const { id: ownerId } = await params;
+  const url = new URL(request.url);
+  const ctx = await resolveOwnersAdminContextFromRequest(request, admin, {
+    callerUserId: url.searchParams.get('callerUserId'),
+    tenantId: url.searchParams.get('tenantId'),
+    impersonatingTenantId: url.searchParams.get('impersonatingTenantId'),
+  });
+  if (!ctx.ok) {
+    return NextResponse.json(
+      { error: ctx.error || OWNERS_SESSION_EXPIRED_MESSAGE },
+      { status: ctx.status || 403 },
+    );
+  }
+
+  const tenantId = ctx.tenantId!;
+  const ownership = await assertOwnerBelongsToTenant(admin, ownerId, tenantId);
+  if (!ownership.ok) {
+    return NextResponse.json({ error: ownership.error }, { status: ownership.status || 403 });
+  }
+
+  const { data: accessRows, error } = await admin
+    .from('owner_project_access')
+    .select('project_id, can_view_dashboard, can_view_map, can_view_finance, can_view_contracts')
+    .eq('tenant_id', tenantId)
+    .eq('user_id', ownerId)
+    .order('created_at', { ascending: true });
+
+  if (error) {
+    return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+
+  return NextResponse.json({
+    success: true,
+    access: accessRows || [],
+  });
+}
+
 export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> },

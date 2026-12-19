@@ -243,6 +243,9 @@ export function buildRecantoSignalClauseText(plan: RecantoSignalPlan, totalInsta
   }
 
   const n = plan.remainingInstallments || 0;
+  if (n <= 0) {
+    return `O COMPRADOR pagará, a título de sinal contratual, o valor de ${fmt(plan.contractValue)}, o qual não será abatido do valor do lote nem do saldo parcelado. Desse sinal, ${fmt(plan.paidAtSale)} será pago no ato da assinatura/celebração da venda, ficando o saldo de ${fmt(plan.remainingValue)} em aberto. A quantidade de parcelas desse saldo não está confirmada.`;
+  }
   return `O COMPRADOR pagará, a título de sinal contratual, o valor de ${fmt(plan.contractValue)}, o qual não será abatido do valor do lote nem do saldo parcelado. Desse sinal, ${fmt(plan.paidAtSale)} será pago no ato da assinatura/celebração da venda, ficando o saldo de ${fmt(plan.remainingValue)} parcelado em ${n} parcelas, acrescidas às primeiras parcelas do saldo parcelado do lote, conforme quadro de pagamento deste contrato.`;
 }
 

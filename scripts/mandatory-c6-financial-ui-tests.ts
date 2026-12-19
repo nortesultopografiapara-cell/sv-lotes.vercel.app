@@ -39,12 +39,15 @@ assert(panel.includes('!password.trim()'), 'a ativação não dispara com a senh
 assert(panel.includes('não vem do Banco C6'), 'a recusa da senha não é apresentada como resposta do banco');
 const emission = fs.readFileSync(path.join(root, 'app/api/banking/c6/emission/route.ts'), 'utf8');
 const verifyAt = emission.indexOf('await verifyPrimaryAdminPassword');
-const writeAt = emission.indexOf('await requestC6BolepixCompanyActivation');
-assert(verifyAt > 0 && writeAt > verifyAt, 'a senha é conferida antes de gravar a solicitação');
-assert(!emission.includes('setC6CompanyEmissionEnabled'), 'a solicitação não liga a flag de emissão');
+const requestAt = emission.indexOf('await requestC6BolepixCompanyActivation');
+const grantAt = emission.indexOf('await grantC6CompanyCommercialEmission');
+assert(verifyAt > 0 && requestAt > verifyAt, 'a senha é conferida antes de gravar a solicitação');
+assert(grantAt > verifyAt, 'grant comercial também exige a senha do administrador');
+assert(emission.includes("mode === 'grant'"), 'grant comercial é modo explícito, não o pedido padrão');
+assert(emission.includes("mode === 'request'") || emission.includes("enabled === true"), 'pedido padrão permanece separado do grant');
 assert(!emission.includes('postC6BolepixV2Charge'), 'a solicitação não emite boleto');
 assert(emission.includes('postAllowed: panel.postAllowed'), 'o POST segue a decisão do servidor');
-assert(emission.includes('emissionEnabled: false'), 'a solicitação não marca a emissão como ligada');
+assert(emission.includes('emissionEnabled: emissionActivated'), 'a resposta reflete o estado real da empresa');
 assert(emission.includes('Autorização não concedida.'), 'senha recusada continua genérica');
 
 console.log('C6_FINANCIAL_UI_OK');

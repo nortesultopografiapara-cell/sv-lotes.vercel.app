@@ -26,6 +26,11 @@ import {
 } from '@/lib/saleBalloonInstallments';
 import { resolveSalePaymentMode } from '@/lib/salePaymentMode';
 import { addMonthsKeepingEndOfMonth } from '@/lib/recantoBrokerageInstallments';
+import { AMBIGUOUS_INSTALLMENT_MESSAGE } from '@/lib/finance/recantoReceiptSchedule';
+import {
+  LEGACY_SHARED_NUMBER_MESSAGE,
+  RECEIPT_UNIDENTIFIED_GROUP_MESSAGE,
+} from '@/lib/saleEditFinanceApply';
 
 export type SaleFinancePayloadOptions = {
   contractModel?: unknown;
@@ -99,6 +104,81 @@ export function lotPayloadsWithoutEmbeddedSignal(
     });
 }
 
+function scheduleGroupOf(row: {
+  schedule_group?: string | null;
+  scheduleGroup?: string | null;
+}): string {
+  return String(row.schedule_group ?? row.scheduleGroup ?? '').trim().toUpperCase();
+}
+
+/**
+ * Sinal e lote podem repetir installment_number.
+ * A identificação só pelo número é ambígua quando o grupo falta ou quando o mesmo grupo repete o número.
+ * SIGNAL e LOT explícitos, com um recebível cada, continuam válidos.
+ */
+export function ambiguousInstallmentScheduleMessage(
+  receipts: FinanceReceiptRow[],
+): string | null {
+  const active = receipts.filter((row) => !isCancelledFinanceReceipt(row));
+  const buckets = new Map<number, FinanceReceiptRow[]>();
+  for (const row of active) {
+    const number = Number(row.installment_number);
+    if (!Number.isFinite(number)) continue;
+    const list = buckets.get(number) ?? [];
+    list.push(row);
+    buckets.set(number, list);
+  }
+  for (const rows of buckets.values()) {
+    if (rows.length < 2) continue;
+    const signals = rows.filter((row) => scheduleGroupOf(row) === 'SIGNAL');
+    const lots = rows.filter((row) => scheduleGroupOf(row) === 'LOT');
+    const ungrouped = rows.filter((row) => {
+      const group = scheduleGroupOf(row);
+      return group !== 'SIGNAL' && group !== 'LOT';
+    });
+    if (ungrouped.length > 1 || (ungrouped.length >= 1 && (signals.length > 0 || lots.length > 0))) {
+      return LEGACY_SHARED_NUMBER_MESSAGE;
+    }
+    if (signals.length > 1 || lots.length > 1) {
+      return AMBIGUOUS_INSTALLMENT_MESSAGE;
+    }
+  }
+  return null;
+}
+
+function saleHasIdentifiedLotSchedule(receipts: FinanceReceiptRow[]): boolean {
+  return receipts.some(
+    (row) => !isCancelledFinanceReceipt(row) && scheduleGroupOf(row) === 'LOT',
+  );
+}
+
+function unidentifiedLotCompanion(row: FinanceReceiptRow): boolean {
+  if (isCancelledFinanceReceipt(row) || isSignalScheduleReceipt(row)) return false;
+  const number = Number(row.installment_number);
+  if (!Number.isFinite(number) || number < 1) return false;
+  return scheduleGroupOf(row) !== 'LOT';
+}
+
+function unidentifiedLotCompanionBlock(receipts: FinanceReceiptRow[]): string | null {
+  if (!saleHasIdentifiedLotSchedule(receipts)) return null;
+  return receipts.some(unidentifiedLotCompanion) ? RECEIPT_UNIDENTIFIED_GROUP_MESSAGE : null;
+}
+
+function legacySharedNumberWithSignal(
+  receipts: FinanceReceiptRow[],
+  signalNumbers: number[],
+): string | null {
+  const wanted = new Set(signalNumbers.filter((number) => Number.isFinite(number)));
+  if (wanted.size === 0) return null;
+  const collision = receipts.some((row) => {
+    if (isCancelledFinanceReceipt(row)) return false;
+    const group = scheduleGroupOf(row);
+    if (group === 'SIGNAL' || group === 'LOT') return false;
+    return wanted.has(Number(row.installment_number));
+  });
+  return collision ? LEGACY_SHARED_NUMBER_MESSAGE : null;
+}
+
 export function planSeparatedSignalScheduleEdit(input: {
   receipts: FinanceReceiptRow[];
   protectedIds: ReadonlySet<string>;
@@ -119,6 +199,10 @@ export function planSeparatedSignalScheduleEdit(input: {
   blocked: string | null;
 } {
   const empty = { updates: [], deleteIds: [], inserts: [] as FinanceReceiptPayload[] };
+  const ambiguous = ambiguousInstallmentScheduleMessage(input.receipts);
+  if (ambiguous) return { ...empty, blocked: ambiguous };
+  const unidentified = unidentifiedLotCompanionBlock(input.receipts);
+  if (unidentified) return { ...empty, blocked: unidentified };
   const updates: Array<{
     id: string;
     due_date?: string;
@@ -168,6 +252,7 @@ export function planSeparatedSignalScheduleEdit(input: {
       status: 'pendente',
       paid_amount: 0,
       paid_at: null,
+      schedule_group: 'LOT',
     }));
 
   for (const row of input.receipts.filter((item) => isSignalScheduleReceipt(item))) {
@@ -192,6 +277,13 @@ export function planExplicitSeparateSignalEdit(input: {
   actDueDate: string;
   balance: Array<{ amount: number; dueDate: string }>;
 }): ReturnType<typeof planSeparatedSignalScheduleEdit> {
+  const ambiguous = ambiguousInstallmentScheduleMessage(input.receipts);
+  if (ambiguous) return { updates: [], deleteIds: [], inserts: [], blocked: ambiguous };
+  const proposedSignalNumbers = input.balance.map((_, index) => index + 1);
+  const legacyNumbers = legacySharedNumberWithSignal(input.receipts, proposedSignalNumbers);
+  if (legacyNumbers) return { updates: [], deleteIds: [], inserts: [], blocked: legacyNumbers };
+  const unidentified = unidentifiedLotCompanionBlock(input.receipts);
+  if (unidentified) return { updates: [], deleteIds: [], inserts: [], blocked: unidentified };
   const lotPlan = input.lotPayloads.length === 0
     ? { updates: [], deleteIds: [], inserts: [] as FinanceReceiptPayload[], blocked: null }
     : planSeparatedSignalScheduleEdit({
@@ -203,7 +295,7 @@ export function planExplicitSeparateSignalEdit(input: {
 
   const active = input.receipts.filter((row) => !isCancelledFinanceReceipt(row));
   const act = active.find((row) => isSignalScheduleReceipt(row) && Number(row.installment_number) === 0)
-    || active.find((row) => Number(row.installment_number) === 0)
+    || active.find((row) => Number(row.installment_number) === 0 && scheduleGroupOf(row) !== 'LOT')
     || null;
   const updates = [...lotPlan.updates];
   const deleteIds = [...lotPlan.deleteIds];
@@ -247,7 +339,14 @@ export function planExplicitSeparateSignalEdit(input: {
   }
 
   const futures = active.filter((row) => isSignalScheduleReceipt(row) && Number(row.installment_number) > 0);
-  const byNumber = new Map(futures.map((row) => [Number(row.installment_number), row]));
+  const byNumber = new Map<number, FinanceReceiptRow>();
+  for (const row of futures) {
+    const number = Number(row.installment_number);
+    if (byNumber.has(number)) {
+      return { updates: [], deleteIds: [], inserts: [], blocked: AMBIGUOUS_INSTALLMENT_MESSAGE };
+    }
+    byNumber.set(number, row);
+  }
   for (let index = 0; index < input.balance.length; index += 1) {
     const item = input.balance[index]!;
     const number = index + 1;
@@ -294,16 +393,6 @@ export function planExplicitSeparateSignalEdit(input: {
       return { updates: [], deleteIds: [], inserts: [], blocked: SIGNAL_REVERSAL_REQUIRED_MESSAGE };
     }
     deleteIds.push(row.id);
-  }
-
-  for (const row of active) {
-    const number = Number(row.installment_number);
-    if (!Number.isFinite(number) || number < 1 || isSignalScheduleReceipt(row) || locked(row)) continue;
-    const group = String(row.schedule_group ?? row.scheduleGroup ?? '').trim().toUpperCase();
-    if (group === 'LOT') continue;
-    const current = updates.find((item) => item.id === row.id);
-    if (current) current.schedule_group = 'LOT';
-    else updates.push({ id: row.id, schedule_group: 'LOT' });
   }
 
   return { updates, deleteIds, inserts, blocked: null };

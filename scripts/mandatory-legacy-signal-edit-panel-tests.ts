@@ -18,6 +18,7 @@ import { formatFinanceParcelLabel } from '../lib/finance/separateScheduleParcelL
 import { isDevelopHomologRuntime } from '../lib/homolog/env';
 import { legacySignalParcelActionVisible } from '../lib/finance/legacySignalParcelAction';
 import { planExplicitSeparateSignalEdit, planSeparatedSignalScheduleEdit } from '../lib/saleEditFinanceRecalc';
+import { LEGACY_SHARED_NUMBER_MESSAGE } from '../lib/saleEditFinanceApply';
 import { planReceiptPaymentReversal } from '../lib/finance/reverseReceiptPayment';
 
 function assert(condition: boolean, message: string) {
@@ -127,7 +128,7 @@ const separateEdit = planExplicitSeparateSignalEdit({
     amount: 589.74,
     due_date: '2027-03-20',
     status: 'pendente',
-    schedule_group: null,
+    schedule_group: 'LOT',
   }],
   protectedIds: new Set(),
   lotPayloads: [{
@@ -153,7 +154,38 @@ assert(!('paid_amount' in (actUpdate || {})) && !('paid_at' in (actUpdate || {})
 assert(separateEdit.inserts.filter((row) => row.schedule_group === 'SIGNAL' && Number(row.installment_number) > 0).every((row) => row.status === 'pendente' && Number(row.paid_amount) === 0), 'as parcelas do saldo nascem em aberto');
 assert(separateEdit.inserts.filter((row) => row.schedule_group === 'SIGNAL' && Number(row.installment_number) > 0).length === 3, 'o saldo vira três parcelas');
 assert(!separateEdit.updates.some((row) => row.id === 'lot-1' && row.amount != null && Math.abs(Number(row.amount) - 589.74) > 0.009), 'o saldo não entra na parcela do lote');
-assert(separateEdit.updates.some((row) => row.id === 'lot-1' && row.schedule_group === 'LOT'), 'a parcela pendente do lote fica no grupo LOT');
+assert(!separateEdit.deleteIds.includes('lot-1'), 'a parcela do lote identificada permanece');
+assert(!separateEdit.updates.some((row) => row.id === 'lot-1' && row.schedule_group === 'SIGNAL'), 'a parcela do lote não recebe o grupo do sinal');
+const legacySameNumber = planExplicitSeparateSignalEdit({
+  receipts: [{
+    id: 'old-lot',
+    installment_number: 1,
+    amount: 548.55,
+    due_date: '2026-10-10',
+    status: 'pendente',
+    schedule_group: null,
+  }],
+  protectedIds: new Set(),
+  lotPayloads: [{ installment_number: 1, amount: 548.55, due_date: '2026-10-10', status: 'pendente' }],
+  signalTemplate: {
+    installment_number: 0,
+    amount: 0,
+    due_date: '2026-09-02',
+    status: 'pendente',
+    tenant_id: 'tenant',
+    sale_id: 'sale',
+    customer_id: 'customer',
+  },
+  paidAtAct: 1500,
+  actDueDate: '2026-09-02',
+  balance: [
+    { amount: 666.67, dueDate: '2026-10-02' },
+    { amount: 666.67, dueDate: '2026-11-02' },
+    { amount: 666.66, dueDate: '2026-12-02' },
+  ],
+});
+assert(legacySameNumber.blocked === LEGACY_SHARED_NUMBER_MESSAGE, 'a tela explica a parcela antiga sem grupo');
+assert(legacySameNumber.updates.length === 0 && legacySameNumber.deleteIds.length === 0 && legacySameNumber.inserts.length === 0, 'a mensagem não vem acompanhada de alteração');
 const separateWithoutLotTemplate = planExplicitSeparateSignalEdit({
   receipts: [{
     id: 'signal-act',
@@ -161,12 +193,14 @@ const separateWithoutLotTemplate = planExplicitSeparateSignalEdit({
     amount: 3500,
     due_date: '2026-10-24',
     status: 'pendente',
+    schedule_group: null,
   }, {
     id: 'lot-1',
     installment_number: 1,
     amount: 589.74,
     due_date: '2026-11-25',
     status: 'pendente',
+    schedule_group: 'LOT',
   }],
   protectedIds: new Set(),
   lotPayloads: [],
@@ -235,7 +269,7 @@ const openLot = {
   amount: 589.74,
   due_date: '2027-03-20',
   status: 'pendente',
-  schedule_group: null,
+  schedule_group: 'LOT',
 };
 const paidLot = {
   id: 'lot-paid',
@@ -244,7 +278,7 @@ const paidLot = {
   due_date: '2027-04-20',
   status: 'pago',
   paid_at: '2027-04-20',
-  schedule_group: null,
+  schedule_group: 'LOT',
 };
 const chargedLot = {
   id: 'lot-charged',
@@ -252,7 +286,7 @@ const chargedLot = {
   amount: 589.74,
   due_date: '2027-05-20',
   status: 'pendente',
-  schedule_group: null,
+  schedule_group: 'LOT',
 };
 const signalPaid = {
   id: 'signal-paid',

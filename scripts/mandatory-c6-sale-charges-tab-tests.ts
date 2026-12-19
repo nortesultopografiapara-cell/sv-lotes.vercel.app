@@ -41,8 +41,9 @@ assert(!provider.includes('isC6EmissionActivated'), 'identificar a conta C6 não
 assert(provider.includes("provider: 'C6'"), 'a conta C6 é identificada como C6');
 assert(!summary.includes('C6EmissionNotHomologatedError'), 'ler o resumo não dispara o bloqueio de emissão');
 assert(summary.includes('listC6ChargesForInstallments'), 'o resumo lê os boletos C6 já gravados');
-assert(summary.includes('Emissão C6 em lote permanece bloqueada'), 'o lote C6 continua recusado no servidor');
-assert(!summary.includes('emitC6InstallmentBoleto'), 'o resumo e o lote não emitem boleto');
+assert(summary.includes('emitC6PendingBoletosWhenReleased'), 'o lote C6 usa o motor liberado por empresa');
+assert(summary.includes('isC6EmissionActivated'), 'o lote C6 exige emissão comercial ativada');
+assert(summary.includes('c6PendingBoletoBatchRefusal'), 'empresa sem autorização continua bloqueada no lote');
 
 assert(panel.includes('/api/finance/c6/sale-charges?saleId='), 'a aba lê as parcelas pela rota C6');
 assert(panel.includes("provider === 'C6'"), 'a aba separa o C6 do Asaas e do Inter');
@@ -50,9 +51,10 @@ assert(panel.includes('C6 Bank'), 'o subtítulo usa o provedor da conta');
 assert(panel.includes('ChargeInstallmentActions'), 'as ações são as mesmas do módulo Cobranças');
 assert(panel.includes('/api/banking/c6/charges'), 'a emissão individual usa a rota já publicada');
 assert(panel.includes('c6EmitAuthorized={c6AuthorizedIds.includes(view.id)}'), 'o botão segue a autorização do servidor');
-assert(panel.includes('Emissão em lote permanece bloqueada'), 'a aba não oferece emissão em lote para o C6');
+assert(panel.includes('Gerar boletos pendentes'), 'a aba oferece emissão em lote C6 quando autorizada');
+assert(panel.includes('c6AuthorizedIds.length === 0'), 'o lote C6 desliga sem autorização da empresa');
 assert(panel.includes('Gerar cobranças faltantes'), 'Asaas e Inter mantêm a geração em lote');
-assert(!panel.includes('/api/finance/c6/sale-charges/generate-missing'), 'não existe lote C6 na aba');
+assert(panel.includes('/api/finance/c6/sale-charges/generate-missing'), 'a aba usa a rota de lote C6');
 assert(panel.includes("? '/api/finance/c6/sale-charges/carne-pdf'"), 'o carnê C6 continua no PDF oficial');
 
 assert(route.includes('filterC6BolepixAuthorizedReceipts'), 'a autorização da parcela vem do servidor');

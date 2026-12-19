@@ -1,4 +1,5 @@
 import { addMonthsKeepingEndOfMonth } from '@/lib/recantoBrokerageInstallments';
+import { describeConfirmedInstallmentAmounts } from '@/lib/recantoFixedInstallmentPlan';
 
 /**
  * Cláusula do contrato Recanto quando o sinal tem cronograma próprio.
@@ -269,7 +270,6 @@ function buildClauseText(input: {
     input.future.every((line) => line.amountCents === input.future[0].amountCents);
   const count = input.future.length;
   const countText = `${count} ${count === 1 ? 'parcela' : 'parcelas'}`;
-  const eachText = equal ? ` de ${money(input.future[0].amountCents)}` : '';
 
   if (input.balanceCents <= 0) {
     return `O COMPRADOR pagará, a título de SINAL, o valor de ${money(input.signalTotalCents)}. Esse SINAL foi pago integralmente no ato. Não há saldo nem parcelas pendentes de SINAL. O SINAL é independente das parcelas do lote e não reduz o preço do lote.`;
@@ -280,7 +280,17 @@ function buildClauseText(input: {
       ? `Desse SINAL, ${money(input.paidAtActCents)} foi pago inicialmente.`
       : 'Nenhum valor deste SINAL foi pago inicialmente.';
 
-  return `O COMPRADOR pagará, a título de SINAL, o valor de ${money(input.signalTotalCents)}. ${paidText} O saldo restante do SINAL é de ${money(input.balanceCents)}, em ${countText}${eachText}. Os vencimentos de cada parcela do SINAL são os do cronograma da venda. O SINAL é independente das parcelas do lote e não reduz o preço do lote.`;
+  if (count <= 0) {
+    return `O COMPRADOR pagará, a título de SINAL, o valor de ${money(input.signalTotalCents)}. ${paidText} O saldo restante do SINAL é de ${money(input.balanceCents)}. A quantidade de parcelas desse saldo não está confirmada nos recebíveis. O SINAL é independente das parcelas do lote e não reduz o preço do lote.`;
+  }
+
+  const amountText = equal
+    ? ` de ${money(input.future[0].amountCents)}`
+    : count <= 12
+      ? ` (${input.future.map((line) => money(line.amountCents)).join(', ')})`
+      : '';
+
+  return `O COMPRADOR pagará, a título de SINAL, o valor de ${money(input.signalTotalCents)}. ${paidText} O saldo restante do SINAL é de ${money(input.balanceCents)}, em ${countText}${amountText}. Os vencimentos de cada parcela do SINAL são os do cronograma da venda. O SINAL é independente das parcelas do lote e não reduz o preço do lote.`;
 }
 
 function scheduleModeSource(
@@ -337,11 +347,10 @@ export function buildSeparateSignalContractSchedule(input: {
     .map((band) => bandRowHtml(band))
     .join('');
 
+  const lotShape = describeConfirmedInstallmentAmounts(lotLines.map((line) => line.amountReais));
   const lotIntro =
     lotLines.length > 0
-      ? `Condições de pagamento do lote, em cronograma separado: ${lotLines.length} ${
-          lotLines.length === 1 ? 'parcela' : 'parcelas'
-        }, no total de ${money(lotTotalCents)}. Esse valor é o preço do lote e não sofre redução pelo SINAL.`
+      ? `Condições de pagamento do lote, em cronograma separado: ${lotShape}, no total de ${money(lotTotalCents)}. Esse valor é o preço do lote e não sofre redução pelo SINAL.`
       : 'As condições de pagamento do lote permanecem em cronograma separado do SINAL. O preço do lote não é reduzido pelo SINAL.';
 
   const scheduleHtml = `${
@@ -471,7 +480,7 @@ export function buildLegacyRegularizedSignalContractSchedule(input: {
   if (contracted != null && contracted !== signalTotalCents) return null;
   if (paidField != null && paidField !== paidAtActCents) return null;
   if (remainingField != null && remainingField !== balanceCents) return null;
-  if (remainingCount != null && remainingCount !== future.length) return null;
+  if (remainingCount != null && remainingCount > 0 && remainingCount !== future.length) return null;
 
   const lotLines = rows
     .filter((row) => {
@@ -492,7 +501,16 @@ export function buildLegacyRegularizedSignalContractSchedule(input: {
     ?? explicitCents(input.sale, 'agreed_price');
   const saleCount = explicitInteger(input.sale, 'installments_count');
   if (saleLot != null && saleLot !== lotTotalCents) return null;
-  if (saleCount != null && saleCount !== lotLines.length) return null;
+  if (saleCount != null && saleCount !== lotLines.length) {
+    const last = lotLines[lotLines.length - 1];
+    const residualCents = explicitCents(input.sale, 'residual_installment_amount');
+    const residualFlag =
+      input.sale.has_residual_installment === true
+      || (residualCents != null && residualCents > 0);
+    const countFits = saleCount === lotLines.length - 1;
+    const amountFits = residualCents == null || residualCents === last?.amountCents;
+    if (!(residualFlag && countFits && amountFits && (last?.amountCents ?? 0) > 0)) return null;
+  }
 
   const receivedSettled = ['pago', 'paid', 'paga'].includes(String(initial[0].status || ''));
   const initialLabel = receivedSettled ? 'Recebido no ato' : 'Informado no ato (em aberto)';
@@ -509,7 +527,8 @@ export function buildLegacyRegularizedSignalContractSchedule(input: {
     </tr>`),
   ].join('');
   const lotRows = groupSeparateSignalScheduleLines(lotLines).map((band) => bandRowHtml(band)).join('');
-  const lotIntro = `Condições de pagamento do lote, em cronograma separado: ${lotLines.length} parcelas, no total de ${money(lotTotalCents)}, com início em ${formatDue(lotLines[0].dueDate)}. Esse valor é o preço do lote e não sofre redução pelo SINAL.`;
+  const lotShape = describeConfirmedInstallmentAmounts(lotLines.map((line) => line.amountReais));
+  const lotIntro = `Condições de pagamento do lote, em cronograma separado: ${lotShape}, no total de ${money(lotTotalCents)}, com início em ${formatDue(lotLines[0].dueDate)}. Esse valor é o preço do lote e não sofre redução pelo SINAL.`;
   const scheduleHtml = `${tableHtml('Cronograma do SINAL', `${signalRows}${totalRowHtml('Total do SINAL', signalTotalCents)}`)}
     <p style="margin: 10px 0 6px 0;">${lotIntro}</p>
     ${tableHtml('Cronograma do lote', `${lotRows}${totalRowHtml('Total do lote', lotTotalCents)}`)}

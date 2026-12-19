@@ -1257,10 +1257,11 @@ async function main() {
     pixConfigured: true,
     activationRequested: true,
     testParcelNamed: true,
+    emissionEnabled: false,
   });
   assert(
-    described.postAllowed === true && described.phase === 'emissao_operacional',
-    'modo comercial: empresa pronta com pedido de ativacao reflete painel operacional',
+    described.postAllowed === false && described.phase === 'aguardando_autorizacao',
+    'modo comercial: pedido de ativacao sem emission_enabled nao libera POST',
   );
   const releasedReceipt = openApiState.C6_BOLEPIX_V2_RELEASED_RECEIPTS[0];
   const operational = openApiState.describeC6BolepixPanel({
@@ -1272,10 +1273,11 @@ async function main() {
     pixConfigured: true,
     activationRequested: true,
     testParcelNamed: true,
+    emissionEnabled: true,
   });
   assert(
     operational.postAllowed === true && operational.phase === 'emissao_operacional',
-    'a empresa autorizada com a parcela nomeada reflete o POST',
+    'a empresa com emission_enabled reflete o POST comercial',
   );
   const waitingAdmin = openApiState.describeC6BolepixPanel({
     companyId: releasedReceipt.companyId,
@@ -1286,8 +1288,9 @@ async function main() {
     pixConfigured: true,
     activationRequested: false,
     testParcelNamed: true,
+    emissionEnabled: false,
   });
-  assert(waitingAdmin.postAllowed === false, 'sem o pedido do administrador o POST fica fechado');
+  assert(waitingAdmin.postAllowed === false, 'sem autorização comercial o POST fica fechado');
   assert(
     waitingAdmin.label === 'Emissão desativada' && waitingAdmin.detail.includes('senha do administrador'),
     'a tela pede a senha em vez de dizer que o POST está desligado',
@@ -1297,32 +1300,49 @@ async function main() {
     'a parcela já liberada não é apresentada como POST desligado',
   );
   assert(
-    operational.label === 'Emissão autorizada para homologação' &&
-      operational.detail.includes('lote continuam bloqueados'),
-    'a autorização não é anunciada como emissão global',
+    operational.label === 'Emissão comercial autorizada' &&
+      operational.detail.includes('individual e em lote'),
+    'a autorização comercial anuncia emissão individual e em lote da empresa',
   );
   const reference = (await import('../lib/banking/c6/c6BolepixV2Emission')).c6BolepixV2ReferenceForInstallment(
     releasedReceipt.receiptId,
   );
   assert(/^[A-Z0-9]{26}$/.test(reference), 'a referência externa da parcela autorizada tem 26 caracteres');
   const batch = fs.readFileSync(path.join(process.cwd(), 'lib/finance/saleChargesService.ts'), 'utf8');
-  assert(batch.includes('Emissão C6 em lote permanece bloqueada'), 'a emissão em lote continua bloqueada');
-  assert(!batch.includes('emitC6InstallmentBoleto'), 'o lote não chama a emissão individual');
+  assert(batch.includes('emitC6PendingBoletosWhenReleased'), 'a emissão em lote usa o motor por empresa');
+  assert(batch.includes('isC6EmissionActivated'), 'o lote exige emissão comercial ativada');
   const pendingBatch = await import('../lib/banking/c6/c6PendingBoletoBatch');
-  assert(pendingBatch.C6_BOLEPIX_V2_BATCH_ENABLED === false, 'o lote preparado continua desligado');
+  assert(pendingBatch.C6_BOLEPIX_V2_BATCH_ENABLED === true, 'o lote comercial está preparado no código');
   let batchCalls = 0;
   let batchRefused = false;
   try {
     await pendingBatch.emitC6PendingBoletosWhenReleased({
-      admin: {} as never,
+      admin: {
+        from() {
+          return {
+            select() {
+              return this;
+            },
+            eq() {
+              return this;
+            },
+            then(resolve: (value: { data: unknown[]; error: null }) => unknown) {
+              return Promise.resolve(resolve({ data: [], error: null }));
+            },
+          };
+        },
+      } as never,
       companyId: releasedReceipt.companyId,
       installmentIds: [releasedReceipt.receiptId],
     });
   } catch (error) {
-    batchRefused = error instanceof Error && error.message.includes('em lote permanece bloqueada');
+    batchRefused =
+      error instanceof Error &&
+      (error.message.includes('bloqueada para esta empresa') ||
+        error.message.includes('em lote permanece bloqueada'));
     batchCalls += 1;
   }
-  assert(batchRefused && batchCalls === 1, 'o lote preparado recusa antes de emitir');
+  assert(batchRefused && batchCalls === 1, 'empresa sem emission_enabled recusa o lote antes de emitir');
   assert(
     pendingBatch.planC6PendingBoletoInstallments({
       installmentIds: [releasedReceipt.receiptId, 'ja-emitida'],
@@ -1339,8 +1359,12 @@ async function main() {
     pixConfigured: true,
     activationRequested: false,
     testParcelNamed: false,
+    emissionEnabled: false,
   });
-  assert(configured.phase === 'evp_configurada' && configured.postAllowed === false, 'EVP configurada não é emissão operacional');
+  assert(
+    configured.phase === 'aguardando_autorizacao' && configured.postAllowed === false,
+    'modo comercial: EVP configurada sem emission_enabled não é emissão operacional',
+  );
   await proveAuthorizedReceiptReachesTransport();
   await proveSituationConsult();
   await proveAttemptPrepare();

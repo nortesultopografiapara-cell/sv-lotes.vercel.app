@@ -73,6 +73,7 @@ import {
 } from '@/lib/saleContractBalloonFinance';
 import {
   buildRecantoLotParcelamentoClauseText,
+  describeConfirmedInstallmentAmounts,
   normalizeRecantoInstallmentDefinitionMode,
   resolveRecantoLotInstallmentPlan,
 } from '@/lib/recantoFixedInstallmentPlan';
@@ -547,9 +548,17 @@ export function buildRecantoPrimaveraContractContext(
 
   const hasResidualInstallment = Boolean(lotPlan?.hasResidual);
   const residualAmount = lotPlan?.residualAmount ?? 0;
-  const lotParcelamentoClauseText = lotPlan
-    ? buildRecantoLotParcelamentoClauseText(lotPlan)
-    : '';
+  const confirmedLotClause =
+    separateView && separateView.lotLines.length > 0
+      ? describeConfirmedInstallmentAmounts(
+          separateView.lotLines.map((line) => line.amountReais),
+        )
+      : '';
+  const lotParcelamentoClauseText = confirmedLotClause
+    ? `${confirmedLotClause}.`
+    : lotPlan
+      ? buildRecantoLotParcelamentoClauseText(lotPlan)
+      : '';
 
   const valorParcelaBase = swapFinance
     ? swapFinance.remaining_installments[0]?.amount || 0
@@ -639,7 +648,7 @@ export function buildRecantoPrimaveraContractContext(
           formatBRL(addonDisplay),
           formatBRL(totalComAddonDisplay),
         );
-      } else {
+      } else if ((signalPlan.remainingInstallments || 0) > 0) {
         const n = signalPlan.remainingInstallments || 0;
         bodyRows =
           row(
@@ -675,7 +684,8 @@ export function buildRecantoPrimaveraContractContext(
       );
     }
 
-    parcelasResumoSinalHtml = `
+    parcelasResumoSinalHtml = bodyRows
+      ? `
       <p style="margin: 0 0 6px 0; font-size: 10.5pt;"><strong>Quadro de pagamento das parcelas</strong> (valores aproximados; eventuais diferenças de centavos constam no financeiro):</p>
       <table style="width: 100%; border-collapse: collapse; font-size: 10pt;">
         <thead>
@@ -689,7 +699,8 @@ export function buildRecantoPrimaveraContractContext(
         <tbody>
           ${bodyRows}
         </tbody>
-      </table>`;
+      </table>`
+      : '';
   }
 
   const paymentDates = resolveContractPaymentDates(sale, financeReceipts);

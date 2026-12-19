@@ -125,6 +125,7 @@ import {
 } from "@/lib/gisLotPopupLayout";
 import { normalizeSavedLotPrice } from "@/lib/lotBlockPrice";
 import { isPartnerPanelAdmin } from "@/lib/partnerPanelAdmin";
+import { LegacySchedulePreviewError } from "@/lib/finance/legacyScheduleClassification";
 import {
   canEditCompletedSale,
   loadSaleEditContext,
@@ -6441,21 +6442,57 @@ export default function GISMap({
                   }
                   (ctx as { _dueDateOnlyEdit?: boolean })._dueDateOnlyEdit = true;
                 } else {
-                await updateSaleFromEdit(supabase, {
-                  lot: {
-                    id: customerForm.lot.id,
-                    project_id: customerForm.lot.project_id,
-                    price: customerForm.price,
-                    saleId: ctx.saleId,
-                    contractId: ctx.contractId,
-                  },
-                  tenantId: user.tenant_id,
-                  userId: user.id,
-                  data,
-                  saleBefore: ctx.saleBefore,
-                  customerBefore: ctx.customerBefore,
-                  customerId: ctx.customerId,
-                });
+                let editData = data;
+                let editResult: Awaited<ReturnType<typeof updateSaleFromEdit>> | null = null;
+                for (let attempt = 0; attempt < 2 && !editResult; attempt += 1) {
+                  try {
+                    editResult = await updateSaleFromEdit(supabase, {
+                      lot: {
+                        id: customerForm.lot.id,
+                        project_id: customerForm.lot.project_id,
+                        price: customerForm.price,
+                        saleId: ctx.saleId,
+                        contractId: ctx.contractId,
+                      },
+                      tenantId: user.tenant_id,
+                      userId: user.id,
+                      data: editData,
+                      saleBefore: ctx.saleBefore,
+                      customerBefore: ctx.customerBefore,
+                      customerId: ctx.customerId,
+                    });
+                  } catch (classificationError: unknown) {
+                    if (
+                      attempt === 0
+                      && classificationError instanceof LegacySchedulePreviewError
+                    ) {
+                      const confirmed = confirm(classificationError.message);
+                      if (!confirmed) {
+                        throw new Error(
+                          "Identificação das parcelas antigas não confirmada. Nenhuma parcela foi alterada.",
+                        );
+                      }
+                      editData = {
+                        ...data,
+                        confirm_legacy_schedule_classification: true,
+                      };
+                      continue;
+                    }
+                    throw classificationError;
+                  }
+                }
+                if (!editResult) {
+                  throw new Error("A identificação das parcelas não foi concluída. Nenhuma parcela foi alterada.");
+                }
+                (ctx as {
+                  _saleEditResult?: {
+                    financialAccountOnly?: boolean;
+                    contractMarkedForRegen?: boolean;
+                    preserveSignedDocument?: boolean;
+                    legacyClassificationApplied?: boolean;
+                    message?: string | null;
+                  };
+                })._saleEditResult = editResult;
                 }
                 }
                 const { data: refreshedBlock } = await supabase
@@ -6513,20 +6550,43 @@ export default function GISMap({
                     );
                   }
                 } else {
-                  const regen =
-                    ctx.contractId &&
-                    confirm(
-                      "Venda atualizada com sucesso.\n\nO valor informado como recebido permanece em aberto. A baixa financeira continua no Financeiro, com autorização do Administrador Principal.\n\nRegere o contrato para refletir as alterações?\n\n(O contrato anterior permanece no histórico.)",
-                    );
-                  if (regen && ctx.contractId) {
-                    await handleRegenerateContractFromMap({
-                      ...customerForm.lot,
-                      contractId: ctx.contractId,
-                    });
-                  } else {
+                  const editMeta = (
+                    ctx as {
+                      _saleEditResult?: {
+                        financialAccountOnly?: boolean;
+                        contractMarkedForRegen?: boolean;
+                        preserveSignedDocument?: boolean;
+                        legacyClassificationApplied?: boolean;
+                        message?: string | null;
+                      };
+                    }
+                  )._saleEditResult;
+                  if (editMeta?.legacyClassificationApplied) {
                     alert(
-                      "Venda atualizada. Regere o contrato em Contratos ou pelo botão Regenerar no mapa.",
+                      editMeta.message ||
+                        "Parcelas antigas identificadas. Valores, vencimentos, pagamentos e boletos permanecem. Salve novamente para corrigir o sinal ou o parcelamento.",
                     );
+                  } else if (editMeta?.financialAccountOnly || editMeta?.preserveSignedDocument) {
+                    alert(
+                      editMeta.message ||
+                        "Venda atualizada. O contrato existente não foi regenerado automaticamente.",
+                    );
+                  } else if (editMeta?.contractMarkedForRegen && ctx.contractId) {
+                    const regen = confirm(
+                      "Venda atualizada com sucesso.\n\nO valor informado como recebido permanece em aberto. A baixa financeira continua no Financeiro, com autorização do Administrador Principal.\n\nOs dados atuais divergem do documento contratual existente.\n\nDeseja regenerar o contrato agora (ação expressa)?\n\nO contrato anterior permanece no histórico quando a regeneração for permitida.",
+                    );
+                    if (regen) {
+                      await handleRegenerateContractFromMap({
+                        ...customerForm.lot,
+                        contractId: ctx.contractId,
+                      });
+                    } else {
+                      alert(
+                        "Venda atualizada. Use Regenerar contrato no mapa ou em Contratos quando quiser atualizar o documento.",
+                      );
+                    }
+                  } else {
+                    alert("Venda atualizada. O documento contratual existente foi preservado.");
                   }
                 }
               } catch (e: unknown) {

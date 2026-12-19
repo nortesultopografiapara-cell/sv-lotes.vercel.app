@@ -1006,6 +1006,7 @@ export function ChargesPageClient({ bankingUiEnabled }: ChargesPageClientProps) 
         ownerReadOnly,
         installmentsDataReady,
         resolveProvider: resolveRowProvider,
+        c6EmitAuthorizedIds: c6EmitAuthorizedIds,
       }),
     [
       selectedIds,
@@ -1016,6 +1017,7 @@ export function ChargesPageClient({ bankingUiEnabled }: ChargesPageClientProps) 
       ownerReadOnly,
       installmentsDataReady,
       resolveRowProvider,
+      c6EmitAuthorizedIds,
     ],
   );
 
@@ -1546,6 +1548,19 @@ export function ChargesPageClient({ bankingUiEnabled }: ChargesPageClientProps) 
       await handleRefreshInter(installmentId);
       return;
     }
+    if (provider === 'C6') {
+      setAsaasActionInstallmentId(installmentId);
+      try {
+        const result = await refreshC6IssuedCharges([installmentId]);
+        showToast(
+          `C6: ${result.consulted} consultada(s), ${result.recovered} liquidada(s), ${result.duplicates} já baixada(s), ${result.unchanged} sem alteração, ${result.errors} erro(s).`,
+          result.errors > 0 && result.consulted === 0,
+        );
+      } finally {
+        setAsaasActionInstallmentId(null);
+      }
+      return;
+    }
     setAsaasActionInstallmentId(installmentId);
     try {
       const res = await fetch(
@@ -1855,6 +1870,25 @@ export function ChargesPageClient({ bankingUiEnabled }: ChargesPageClientProps) 
       return;
     }
 
+    const c6Selected = ids.filter((installmentId) => {
+      const row = payments.find((p) => String(p.id) === installmentId);
+      return row ? resolveRowProvider(row) === 'C6' : false;
+    });
+    if (c6Selected.length > 0) {
+      const authorized = c6Selected.filter((id) => c6EmitAuthorizedIds.has(id));
+      if (authorized.length === 0) {
+        showToast(
+          'Nenhuma parcela C6 selecionada está autorizada para emissão nesta empresa.',
+          true,
+        );
+        return;
+      }
+      const confirmed = window.confirm(
+        `Confirmar emissão de ${authorized.length} boleto(s) C6 Bolepix selecionado(s)? Parcelas já emitidas ou pagas serão preservadas.`,
+      );
+      if (!confirmed) return;
+    }
+
     setBulkBusy(true);
     let okCount = 0;
     let skipCount = 0;
@@ -1864,8 +1898,55 @@ export function ChargesPageClient({ bankingUiEnabled }: ChargesPageClientProps) 
       if (!row) continue;
       const provider = resolveRowProvider(row);
       const isInter = provider === 'INTER';
-      if (!isInter && !integrationReady) {
+      const isC6 = provider === 'C6';
+      if (!isInter && !isC6 && !integrationReady) {
         skipCount += 1;
+        continue;
+      }
+      if (isC6) {
+        if (!c6EmitAuthorizedIds.has(installmentId)) {
+          skipCount += 1;
+          continue;
+        }
+        if (isInstallmentPaidForCharges(row)) {
+          skipCount += 1;
+          continue;
+        }
+        const existing = chargeForInstallment(installmentId, 'C6');
+        if (existing?.asaasPaymentId) {
+          skipCount += 1;
+          continue;
+        }
+        try {
+          const res = await fetch('/api/banking/c6/charges', {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ installmentId }),
+          });
+          const json = (await res.json().catch(() => ({}))) as {
+            error?: string;
+            message?: string;
+            emitted?: boolean;
+            reused?: boolean;
+          };
+          if (!res.ok) throw new Error(json.error || 'Falha ao emitir o boleto C6.');
+          if (json.emitted || json.reused) {
+            const reloaded = await loadC6ChargeMap([installmentId]);
+            if (reloaded) setC6ChargesLoaded(true);
+            okCount += 1;
+          } else {
+            errCount += 1;
+            if (errCount === 1) {
+              showToast(json.message || 'C6 não confirmou o boleto.', true);
+            }
+          }
+        } catch (err) {
+          errCount += 1;
+          if (errCount === 1) {
+            showToast(err instanceof Error ? err.message : 'Erro ao emitir boleto C6.', true);
+          }
+        }
         continue;
       }
       const charge = chargeForInstallment(installmentId, provider);
@@ -1906,6 +1987,66 @@ export function ChargesPageClient({ bankingUiEnabled }: ChargesPageClientProps) 
     }
   };
 
+  const refreshC6IssuedCharges = async (
+    installmentIds: string[],
+  ): Promise<{
+    consulted: number;
+    recovered: number;
+    duplicates: number;
+    unchanged: number;
+    errors: number;
+  }> => {
+    let consulted = 0;
+    let recovered = 0;
+    let duplicates = 0;
+    let unchanged = 0;
+    let errors = 0;
+    for (const installmentId of installmentIds) {
+      try {
+        const res = await fetch(
+          `/api/banking/c6/charges?installmentId=${encodeURIComponent(installmentId)}&purpose=recover`,
+          { credentials: 'include' },
+        );
+        const json = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          recovered?: boolean;
+          duplicate?: boolean;
+          settlement?: { paid?: boolean; duplicate?: boolean } | null;
+          bolepix?: { status?: string | null } | null;
+        };
+        if (!res.ok) {
+          // Empresa sem conciliação: cai para consulta sem baixa.
+          if (res.status === 403) {
+            const fallback = await fetch(
+              `/api/banking/c6/charges?installmentId=${encodeURIComponent(installmentId)}`,
+              { credentials: 'include' },
+            );
+            if (!fallback.ok) {
+              errors += 1;
+              continue;
+            }
+            consulted += 1;
+            unchanged += 1;
+            continue;
+          }
+          errors += 1;
+          continue;
+        }
+        consulted += 1;
+        if (json.recovered || json.settlement?.paid) recovered += 1;
+        else if (json.duplicate || json.settlement?.duplicate) duplicates += 1;
+        else unchanged += 1;
+      } catch {
+        errors += 1;
+      }
+    }
+    if (installmentIds.length > 0) {
+      await loadC6ChargeMap(installmentIds);
+      await loadInstallments({ syncAsaasStatuses: false });
+    }
+    return { consulted, recovered, duplicates, unchanged, errors };
+  };
+
   const runBulkRefresh = async () => {
     if (blockOwnerWriteOnClient(user?.role)) return;
     const ids = Array.from(selectedIds);
@@ -1923,9 +2064,29 @@ export function ChargesPageClient({ bankingUiEnabled }: ChargesPageClientProps) 
       if (!row) return false;
       return resolveRowProvider(row) === 'INTER' && Boolean(interChargesByInstallment[id]?.asaasPaymentId);
     });
-    if (asaasIds.length === 0 && interIds.length === 0) {
+    const c6Ids = ids.filter((id) => {
+      const row = payments.find((p) => String(p.id) === id);
+      if (!row) return false;
+      return (
+        resolveRowProvider(row) === 'C6' &&
+        Boolean(c6ChargesByInstallment[id]?.asaasPaymentId || c6ChargesByInstallment[id]?.id)
+      );
+    });
+    if (asaasIds.length === 0 && interIds.length === 0 && c6Ids.length === 0) {
       showToast('Nenhuma cobrança gerada para atualizar.', true);
       return;
+    }
+    if (c6Ids.length > 0) {
+      setBulkBusy(true);
+      try {
+        const result = await refreshC6IssuedCharges(c6Ids);
+        showToast(
+          `C6: ${result.consulted} consultada(s), ${result.recovered} liquidada(s), ${result.duplicates} já baixada(s), ${result.unchanged} sem alteração, ${result.errors} erro(s).`,
+          result.errors > 0 && result.consulted === 0,
+        );
+      } finally {
+        setBulkBusy(false);
+      }
     }
     if (interIds.length > 0) {
       setBulkBusy(true);
@@ -1957,9 +2118,25 @@ export function ChargesPageClient({ bankingUiEnabled }: ChargesPageClientProps) 
       .filter((row) => resolveRowProvider(row) === 'INTER')
       .map((row) => String(row.id))
       .filter((id) => Boolean(interChargesByInstallment[id]?.asaasPaymentId));
-    if (asaasIds.length === 0 && interIds.length === 0) {
+    const c6Ids = filteredRows
+      .filter((row) => resolveRowProvider(row) === 'C6')
+      .map((row) => String(row.id))
+      .filter((id) => Boolean(c6ChargesByInstallment[id]?.asaasPaymentId || c6ChargesByInstallment[id]?.id));
+    if (asaasIds.length === 0 && interIds.length === 0 && c6Ids.length === 0) {
       showToast('Nenhuma cobrança gerada na lista atual.', true);
       return;
+    }
+    if (c6Ids.length > 0) {
+      setBulkBusy(true);
+      try {
+        const result = await refreshC6IssuedCharges(c6Ids);
+        showToast(
+          `C6: ${result.consulted} consultada(s), ${result.recovered} liquidada(s), ${result.duplicates} já baixada(s), ${result.unchanged} sem alteração, ${result.errors} erro(s).`,
+          result.errors > 0 && result.consulted === 0,
+        );
+      } finally {
+        setBulkBusy(false);
+      }
     }
     if (interIds.length > 0) {
       setBulkBusy(true);
@@ -2311,7 +2488,7 @@ export function ChargesPageClient({ bankingUiEnabled }: ChargesPageClientProps) 
             }
             onClick={() => void runBulkGenerate()}
             className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-violet-500/40 bg-violet-600/90 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-500 disabled:cursor-not-allowed disabled:opacity-50"
-            title="Gera cobranças pelo provider da conta financeira (Asaas ou Banco Inter)"
+            title="Gera cobranças pelo provider da conta financeira (Asaas, Banco Inter ou C6 autorizado)"
           >
             {bulkBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
             Gerar cobranças selecionadas

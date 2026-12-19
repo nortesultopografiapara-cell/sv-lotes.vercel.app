@@ -616,6 +616,22 @@ export async function persistGeneratedContractHtml(
   html: string,
   sourceContract?: Record<string, unknown> | null,
 ): Promise<boolean> {
+  const { contractReplacementBlocked } = await import('@/lib/contractVersionSwap');
+  if (contractReplacementBlocked(sourceContract || {})) {
+    logContractHtmlGlobal('global-html', 'persist_blocked_signed', { contractId });
+    return false;
+  }
+  if (!sourceContract) {
+    const { data: existing } = await supabase
+      .from('contracts')
+      .select('id, status, signature_status, pdf_signed_url')
+      .eq('id', contractId)
+      .maybeSingle();
+    if (existing && contractReplacementBlocked(existing)) {
+      logContractHtmlGlobal('global-html', 'persist_blocked_signed', { contractId });
+      return false;
+    }
+  }
   const fields = buildRegeneratedContractHtmlFields(html, sourceContract);
   try {
     await updateContractRowWithFallback(supabase, contractId, {

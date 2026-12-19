@@ -106,6 +106,19 @@ export async function POST(
     });
 
     const resolvedContractId = String(contract.id || contractId);
+    const { contractReplacementBlocked } = await import('@/lib/contractVersionSwap');
+    if (contractReplacementBlocked(contract)) {
+      mark('response', { status: 409, reason: 'signed_preserved' });
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            'Contrato assinado não pode ser substituído. O documento original, as assinaturas e o PDF assinado permanecem intactos.',
+          code: 'SIGNED_CONTRACT_PRESERVED',
+        },
+        { status: 409 },
+      );
+    }
     mark('generate_html', { resolvedContractId });
 
     const result = await regenerateSaleContract(supabase, {

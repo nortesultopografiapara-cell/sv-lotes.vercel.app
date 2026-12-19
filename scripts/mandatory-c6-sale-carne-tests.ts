@@ -170,9 +170,9 @@ async function main() {
     assert(!source.includes('emitC6InstallmentBoleto'), 'o carnê não reserva boleto');
   }
   assert(panel.includes('Gerar boletos pendentes'), 'o botão de pendentes aparece na aba C6');
-  assert(panel.includes('disabled'), 'o lote C6 permanece desabilitado');
-  assert(batch.includes('Emissão C6 em lote permanece bloqueada'), 'o servidor recusa o lote');
-  assert(!batch.includes('emitC6InstallmentBoleto'), 'o lote não chama a emissão individual');
+  assert(panel.includes('/api/finance/c6/sale-charges/generate-missing'), 'o lote C6 chama a rota dedicada');
+  assert(batch.includes('emitC6PendingBoletosWhenReleased'), 'o servidor emite lote só com empresa autorizada');
+  assert(batch.includes('c6PendingBoletoBatchRefusal'), 'empresa sem autorização continua bloqueada');
   assert(
     isC6BolepixV2LiveReceipt(
       'f26f2331-1885-4ac6-8d0e-4131cc8a8014',

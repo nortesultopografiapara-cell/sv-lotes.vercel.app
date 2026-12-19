@@ -13,6 +13,7 @@ import {
 } from '@/lib/contractHtmlGlobal';
 import { buildContractViewHtmlForContractId } from '@/lib/buildContractViewHtml';
 import { CustomerContractValidationError } from '@/lib/validateCustomerForContract';
+import { isContractDocumentSigned } from '@/lib/saleEditContractIntegrity';
 import {
   createAdminSupabase,
   getRequestAuthUser,
@@ -90,6 +91,7 @@ export async function GET(
     const htmlMeta = resolveStoredContractHtmlMeta(contract);
     const savedHtml = htmlMeta.html ?? readStoredContractHtml(contract);
     const needsRegenerar = contract.needs_regenerar === true;
+    const signedDocument = isContractDocumentSigned(contract);
 
     mark('html_read', {
       contractId: contract.id,
@@ -98,13 +100,44 @@ export async function GET(
       htmlLength: htmlMeta.length,
       hasBody: savedHtml ? contractHtmlLooksLikeFullBody(savedHtml) : false,
       forceRefresh,
+      signedDocument,
+      needsRegenerar,
     });
 
-    // HTML salvo antigo pode conter quadro de balão incorreto (inferência).
-    // Sempre regenera quando refresh=1 ou needs_regenerar.
-    const mustRebuild = forceRefresh || needsRegenerar;
+    // Contratos assinados: nunca rebuild/persist silenciosos. PDF/HTML originais intactos.
+    if (signedDocument && savedHtml) {
+      mark('response', { source: 'saved_signed', bytes: savedHtml.length });
+      return NextResponse.json({
+        success: true,
+        source: 'saved',
+        html: savedHtml,
+        htmlColumn: htmlMeta.column,
+        needs_regenerar: false,
+        signed_preserved: true,
+      });
+    }
 
-    if (savedHtml && !mustRebuild) {
+    // needs_regenerar / refresh=1: devolve HTML salvo sem sobrescrever.
+    // Regeneração documental só via POST /api/contracts/[id]/regenerate.
+    if (savedHtml && (needsRegenerar || forceRefresh)) {
+      mark('response', {
+        source: 'saved_stale_flag',
+        bytes: savedHtml.length,
+        needsRegenerar,
+        forceRefresh,
+      });
+      return NextResponse.json({
+        success: true,
+        source: 'saved',
+        html: savedHtml,
+        htmlColumn: htmlMeta.column,
+        needs_regenerar: needsRegenerar,
+        warning:
+          'Documento preservado. Use Regenerar contrato para criar nova versão com os dados atuais.',
+      });
+    }
+
+    if (savedHtml) {
       mark('response', { source: 'saved', bytes: savedHtml.length });
       return NextResponse.json({
         success: true,
@@ -116,7 +149,7 @@ export async function GET(
     }
 
     mark('generate_html_start', {
-      hasSaved: Boolean(savedHtml),
+      hasSaved: false,
       forceRefresh,
       needsRegenerar,
     });
@@ -128,7 +161,6 @@ export async function GET(
     const { assessGeneratedContractViability } = await import(
       '@/lib/contractGenerationGuard'
     );
-    // Carrega venda/lote mínimos para o guard (via rebuild já validado no loader fresco).
     const viability = assessGeneratedContractViability({
       html,
       sale: {
@@ -137,29 +169,10 @@ export async function GET(
       },
       block: {},
     });
-    // Não sobrescrever HTML ativo com rebuild incompleto (ex.: só R$ 0,00).
-    const looksZeroed =
-      /R\$\s*0,00/.test(html) &&
-      !/R\$\s*[1-9]/.test(html) &&
-      Number(contract.sale_value || 0) > 0;
-    if (looksZeroed && savedHtml) {
-      mark('response', {
-        source: 'saved_guard',
-        reason: 'rebuild_zeroed_kept_saved',
-        bytes: savedHtml.length,
-      });
-      return NextResponse.json({
-        success: true,
-        source: 'saved',
-        html: savedHtml,
-        htmlColumn: htmlMeta.column,
-        needs_regenerar: needsRegenerar,
-        warning: 'Rebuild incompleto; mantido HTML salvo da versão ativa.',
-      });
-    }
 
-    if (html.trim() && !looksZeroed) {
-      mark('save_html');
+    // Somente primeiro HTML ausente (criação) pode persistir por esta rota.
+    if (html.trim() && !signedDocument) {
+      mark('save_html_initial');
       await persistGeneratedContractHtml(
         supabase,
         String(contract.id || contractId),

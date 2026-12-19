@@ -1,15 +1,18 @@
 /**
- * Emissão C6 em lote. O motor individual já existe.
- * A constante permanece falsa até a aprovação do primeiro boleto real.
+ * Emissão C6 em lote. Usa o motor individual (Bolepix V2).
+ * Liberada por empresa quando emission_enabled + COMMERCIAL_MODE.
  */
 
 import { emitC6InstallmentBoleto } from '@/lib/banking/c6/c6InstallmentCharge';
+import { isC6EmissionActivated } from '@/lib/banking/c6/c6EmissionAuthorization';
+import { C6_BOLEPIX_V2_COMMERCIAL_MODE } from '@/lib/banking/c6/c6BolepixV2OpenApi';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-export const C6_BOLEPIX_V2_BATCH_ENABLED = false;
+/** Compat: lote comercial depende de ativação por empresa, não de flag global falsa. */
+export const C6_BOLEPIX_V2_BATCH_ENABLED = true;
 
 export function c6PendingBoletoBatchRefusal(): string {
-  return 'Emissão C6 em lote permanece bloqueada. Use o botão da parcela autorizada.';
+  return 'Emissão C6 em lote bloqueada para esta empresa. Ative a emissão comercial da integração C6.';
 }
 
 /** Parcelas ainda sem boleto. Não emite. */
@@ -31,16 +34,28 @@ export async function emitC6PendingBoletosWhenReleased(params: {
   admin: SupabaseClient;
   companyId: string;
   installmentIds: string[];
-}): Promise<{ created: number; errors: Array<{ installmentId: string; message: string }> }> {
-  if (C6_BOLEPIX_V2_BATCH_ENABLED !== true) {
+  userId?: string | null;
+}): Promise<{
+  created: number;
+  reused: number;
+  errors: Array<{ installmentId: string; message: string }>;
+}> {
+  if (C6_BOLEPIX_V2_COMMERCIAL_MODE !== true) {
+    throw new Error(c6PendingBoletoBatchRefusal());
+  }
+  if (!(await isC6EmissionActivated(params.admin, params.companyId))) {
     throw new Error(c6PendingBoletoBatchRefusal());
   }
   let created = 0;
+  let reused = 0;
   const errors: Array<{ installmentId: string; message: string }> = [];
   for (const installmentId of params.installmentIds) {
     try {
-      const result = await emitC6InstallmentBoleto(params.admin, params.companyId, installmentId);
-      if (result.emitted || result.reused) created += 1;
+      const result = await emitC6InstallmentBoleto(params.admin, params.companyId, installmentId, {
+        authorizedByUserId: params.userId || undefined,
+      });
+      if (result.emitted) created += 1;
+      else if (result.reused) reused += 1;
     } catch (error) {
       errors.push({
         installmentId,
@@ -48,5 +63,5 @@ export async function emitC6PendingBoletosWhenReleased(params: {
       });
     }
   }
-  return { created, errors };
+  return { created, reused, errors };
 }

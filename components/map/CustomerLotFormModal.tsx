@@ -66,6 +66,7 @@ import {
 import { shouldPersistSeparateSignalScheduleOnEdit } from '@/lib/saleCadastralEdit';
 import type { RecantoLotStartMode } from '@/lib/recantoBrokerageInstallments';
 import {
+  buildRecantoLotParcelamentoClauseText,
   formatRecantoLotInstallmentPreview,
   normalizeRecantoInstallmentDefinitionMode,
   resolveRecantoLotInstallmentPlan,
@@ -182,6 +183,8 @@ export type LotFormConfirmPayload = LotFormState & {
   installment_value: number;
   /** Confirmação explícita quando sinal e lote mudam de vencimento juntos. */
   confirm_cross_schedule_due_edit?: boolean;
+  /** Confirma a identificação das parcelas antigas, sem alterar valores. */
+  confirm_legacy_schedule_classification?: boolean;
 };
 
 /** Campos legíveis em modais GIS (fundo claro; evita herdar text-white do tema global). */
@@ -2386,6 +2389,13 @@ export function CustomerLotFormModal({
                         />
                       )}
                       {isRecantoSinal &&
+                      installmentDefinitionMode === 'BY_COUNT' &&
+                      recantoLotPlan?.ok ? (
+                        <p className="mt-1 text-[11px] text-slate-600 leading-snug">
+                          {buildRecantoLotParcelamentoClauseText(recantoLotPlan)}
+                        </p>
+                      ) : null}
+                      {isRecantoSinal &&
                       installmentDefinitionMode === 'FIXED_AMOUNT' &&
                       recantoLotPlan ? (
                         <div className="mt-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-2 text-[11px] text-slate-700 leading-snug space-y-1">
@@ -2406,12 +2416,15 @@ export function CustomerLotFormModal({
                                 Com complemento do sinal
                               </p>
                               <p>
-                                Parcelas 1 a {recantoSignalPlan.remainingInstallments}:{' '}
+                                {(recantoSignalPlan.remainingInstallments || 0) > 0
+                                  ? `Parcelas 1 a ${recantoSignalPlan.remainingInstallments}: `
+                                  : 'Saldo do sinal sem quantidade confirmada: '}
                                 {formatCurrencyBRL(
                                   recantoInstallmentPreview[0]?.amount ?? 0,
                                 )}
                               </p>
-                              {(recantoSignalPlan.remainingInstallments || 0) <
+                              {(recantoSignalPlan.remainingInstallments || 0) > 0 &&
+                              (recantoSignalPlan.remainingInstallments || 0) <
                               recantoLotPlan.regularCount ? (
                                 <p>
                                   Parcelas {(recantoSignalPlan.remainingInstallments || 0) + 1} a{' '}
@@ -2479,9 +2492,11 @@ export function CustomerLotFormModal({
                               )} (base ${installmentValueFmt} + sinal ${formatCurrencyBRL(
                                 recantoSignalPlan.remainingInstallmentValue,
                               )})`
-                            : `Parcelas 1–${recantoSignalPlan.remainingInstallments}: ${formatCurrencyBRL(
+                            : (recantoSignalPlan.remainingInstallments || 0) > 0
+                              ? `Parcelas 1–${recantoSignalPlan.remainingInstallments}: ${formatCurrencyBRL(
                                 recantoInstallmentPreview[0]?.amount ?? installmentValue,
-                              )} · Demais: ${installmentValueFmt}`}
+                              )} · Demais: ${installmentValueFmt}`
+                              : 'Saldo do sinal em aberto, sem quantidade confirmada de parcelas.'}
                         </p>
                       ) : null}
                     </div>

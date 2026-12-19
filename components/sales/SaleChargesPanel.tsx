@@ -550,8 +550,10 @@ export function SaleChargesPanel({ saleId, disabled = false }: SaleChargesPanelP
   }, [summary]);
 
   function openGenerateModal() {
-    if (chargeProvider === 'C6') {
-      setInfo('Emissão em lote permanece bloqueada. Use o botão da parcela autorizada.');
+    if (chargeProvider === 'C6' && c6AuthorizedIds.length === 0) {
+      setInfo(
+        'Emissão em lote bloqueada para esta empresa. Autorize a emissão comercial C6 antes de gerar boletos pendentes.',
+      );
       return;
     }
     if (!summary || summary.chargesMissing <= 0) return;
@@ -568,8 +570,10 @@ export function SaleChargesPanel({ saleId, disabled = false }: SaleChargesPanelP
   }
 
   async function runGenerateMissing() {
-    if (chargeProvider === 'C6') {
-      setError('Emissão C6 em lote permanece bloqueada. Use o botão da parcela autorizada.');
+    if (chargeProvider === 'C6' && c6AuthorizedIds.length === 0) {
+      setError(
+        'Emissão C6 em lote bloqueada para esta empresa. Autorize a emissão comercial da integração C6.',
+      );
       return;
     }
     if (!saleId || !summary || generating) return;
@@ -601,7 +605,9 @@ export function SaleChargesPanel({ saleId, disabled = false }: SaleChargesPanelP
         const generatePath =
           chargeProvider === 'INTER'
             ? '/api/finance/inter/sale-charges/generate-missing'
-            : '/api/finance/asaas/sale-charges/generate-missing';
+            : chargeProvider === 'C6'
+              ? '/api/finance/c6/sale-charges/generate-missing'
+              : '/api/finance/asaas/sale-charges/generate-missing';
         const res = await fetch(generatePath, {
           method: 'POST',
           credentials: 'include',
@@ -661,20 +667,50 @@ export function SaleChargesPanel({ saleId, disabled = false }: SaleChargesPanelP
     try {
       if (chargeProvider === 'C6') {
         const issued = c6Charges.filter((charge) => String(charge.asaasPaymentId || '').trim());
+        let recovered = 0;
+        let duplicates = 0;
+        let unchanged = 0;
+        let errors = 0;
         for (const charge of issued) {
           const res = await fetch(
-            `/api/banking/c6/charges?installmentId=${encodeURIComponent(charge.installmentId)}`,
+            `/api/banking/c6/charges?installmentId=${encodeURIComponent(charge.installmentId)}&purpose=recover`,
             { credentials: 'include' },
           );
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) throw new Error(data.error || 'Falha ao consultar a cobrança C6.');
+          const data = (await res.json().catch(() => ({}))) as {
+            error?: string;
+            recovered?: boolean;
+            duplicate?: boolean;
+            settlement?: { paid?: boolean; duplicate?: boolean } | null;
+          };
+          if (!res.ok) {
+            if (res.status === 403) {
+              const fallback = await fetch(
+                `/api/banking/c6/charges?installmentId=${encodeURIComponent(charge.installmentId)}`,
+                { credentials: 'include' },
+              );
+              if (!fallback.ok) {
+                errors += 1;
+                continue;
+              }
+              unchanged += 1;
+              continue;
+            }
+            errors += 1;
+            continue;
+          }
+          if (data.recovered || data.settlement?.paid) recovered += 1;
+          else if (data.duplicate || data.settlement?.duplicate) duplicates += 1;
+          else unchanged += 1;
         }
         await loadSummary();
         setInfo(
           issued.length > 0
-            ? 'Situação C6 atualizada pela consulta oficial. Nenhuma cobrança nova foi emitida.'
+            ? `Situação C6 atualizada. Consultadas ${issued.length}; liquidadas ${recovered}; já baixadas ${duplicates}; sem alteração ${unchanged}; erros ${errors}. Nenhuma cobrança nova foi emitida.`
             : 'Nenhum boleto C6 emitido para consultar. Nenhuma cobrança nova foi emitida.',
         );
+        if (errors > 0 && recovered === 0 && duplicates === 0) {
+          setError('Falha ao atualizar uma ou mais cobranças C6.');
+        }
         return;
       }
       if (chargeProvider === 'INTER') {
@@ -1114,14 +1150,26 @@ export function SaleChargesPanel({ saleId, disabled = false }: SaleChargesPanelP
               <>
                 <button
                   type="button"
-                  disabled
-                  title="A emissão em lote permanece bloqueada nesta homologação. Use o botão da parcela autorizada."
-                  className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-40"
+                  disabled={
+                    !canMutate ||
+                    !kpi.hasFinancialAccount ||
+                    kpi.chargesMissing <= 0 ||
+                    c6AuthorizedIds.length === 0
+                  }
+                  onClick={() => openGenerateModal()}
+                  title={
+                    c6AuthorizedIds.length === 0
+                      ? 'Emissão em lote bloqueada: autorize a emissão comercial C6 desta empresa.'
+                      : 'Emite os boletos C6 pendentes desta venda com confirmação explícita.'
+                  }
+                  className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-800 disabled:opacity-40"
                 >
-                  Gerar boletos pendentes
+                  {generating ? 'Gerando…' : 'Gerar boletos pendentes'}
                 </button>
                 <p className="w-full text-xs text-gray-600">
-                  Emissão em lote permanece bloqueada até a aprovação do primeiro boleto real. O boleto individual usa o botão da parcela autorizada.
+                  {c6AuthorizedIds.length === 0
+                    ? 'Emissão em lote bloqueada até a autorização comercial C6 desta empresa. Parcelas individuais seguem a mesma regra.'
+                    : 'Emissão comercial autorizada nesta empresa. Confirme a quantidade antes de gerar. Parcelas pagas ou já emitidas são preservadas.'}
                 </p>
               </>
             ) : (
@@ -1175,7 +1223,7 @@ export function SaleChargesPanel({ saleId, disabled = false }: SaleChargesPanelP
 
           {chargeProvider === 'C6' && !kpi.carneReady ? (
             <p className="text-xs text-amber-800">
-              Nenhum boleto C6 emitido. Emita a parcela autorizada nesta lista. Depois use Gerar carnê em PDF. O download, a impressão e o e-mail não emitem boleto. A capa continua na aba Capa do Carnê.
+              Nenhum boleto C6 emitido. Emita as parcelas elegíveis nesta lista ou use Gerar boletos pendentes. Depois use Gerar carnê em PDF. O download, a impressão e o e-mail não emitem boleto. A capa continua na aba Capa do Carnê.
             </p>
           ) : kpi.carneBlockReason ? (
             <p
@@ -1232,7 +1280,7 @@ export function SaleChargesPanel({ saleId, disabled = false }: SaleChargesPanelP
       {confirmOpen && summary ? (
         <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-4">
           <div className="w-full max-w-lg rounded-xl bg-white p-5 shadow-xl">
-            <h3 className="text-base font-bold text-gray-900">Gerar cobranças</h3>
+            <h3 className="text-base font-bold text-gray-900">{chargeProvider === 'C6' ? 'Gerar boletos C6 pendentes' : 'Gerar cobranças'}</h3>
             <ul className="mt-3 space-y-1 text-sm text-gray-700">
               <li>
                 Parcelas pendentes da venda:{' '}

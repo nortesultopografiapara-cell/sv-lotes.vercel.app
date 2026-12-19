@@ -17,6 +17,7 @@ import {
   runC6AllowlistSettlementSweep,
   runC6SingleReceiptRecovery,
 } from '@/lib/banking/c6/c6AllowlistSettlementSweep';
+import { runC6CommercialSettlementSweep } from '@/lib/banking/c6/c6CommercialSettlementSweep';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -90,16 +91,43 @@ async function handle(request: Request) {
 
   try {
     const result = await runC6AllowlistSettlementSweep(admin, { settle: true });
+    const commercial = await runC6CommercialSettlementSweep(admin, { settle: true });
     return NextResponse.json({
       ok: true,
       mode: 'periodic',
       scheduler: 'vercel_cron',
-      skipped: result.skipped,
+      skipped: result.skipped && commercial.skipped,
       reason: result.reason,
-      active: result.active,
+      active: result.active || commercial.active,
       startedAt: result.startedAt,
-      finishedAt: result.finishedAt,
+      finishedAt: commercial.finishedAt || result.finishedAt,
       intervalMinutes: C6_BOLEPIX_V2_SWEEP_INTERVAL_MINUTES,
+      allowlist: {
+        skipped: result.skipped,
+        reason: result.reason,
+        items: result.items.map((item) => ({
+          companyId: item.companyId,
+          receiptId: item.receiptId,
+          paid: item.paid,
+          duplicate: item.duplicate,
+          message: item.message,
+          cashMovementId: item.cashMovementId,
+        })),
+      },
+      commercial: {
+        skipped: commercial.skipped,
+        reason: commercial.reason,
+        planned: commercial.planned,
+        items: commercial.items.map((item) => ({
+          companyId: item.companyId,
+          receiptId: item.receiptId,
+          paid: item.paid,
+          duplicate: item.duplicate,
+          unchanged: item.unchanged,
+          message: item.message,
+          cashMovementId: item.cashMovementId,
+        })),
+      },
       items: result.items.map((item) => ({
         companyId: item.companyId,
         receiptId: item.receiptId,

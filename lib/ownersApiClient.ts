@@ -2,17 +2,43 @@ import { supabase } from '@/lib/supabase';
 
 export type OwnersApiJson = {
   success?: boolean;
-  error?: string;
+  error?: string | { message?: string; code?: string; [key: string]: unknown };
   errorStep?: string;
   errorCode?: string;
   httpStatus?: number;
   debug?: Record<string, unknown>;
   owners?: unknown[];
   owner?: unknown;
+  access?: unknown[];
   temporaryPassword?: string | null;
   isExisting?: boolean;
   tenantId?: string;
 };
+
+export function extractOwnersApiErrorMessage(rawError: unknown, status: number): string {
+  if (typeof rawError === 'string') {
+    const trimmed = rawError.trim();
+    if (trimmed && trimmed !== '[object Object]') {
+      return trimmed;
+    }
+  } else if (rawError && typeof rawError === 'object') {
+    const record = rawError as Record<string, unknown>;
+    for (const key of ['message', 'error', 'detail']) {
+      const candidate = record[key];
+      if (typeof candidate === 'string' && candidate.trim() && candidate.trim() !== '[object Object]') {
+        return candidate.trim();
+      }
+    }
+  }
+
+  if (status === 401) {
+    return 'Sua sessão expirou. Faça login novamente.';
+  }
+  if (status === 403) {
+    return 'Acesso negado ao módulo de sócios/proprietários (HTTP 403).';
+  }
+  return `Falha na API de sócios/proprietários (HTTP ${status})`;
+}
 
 export class OwnersApiError extends Error {
   status: number;
@@ -91,11 +117,13 @@ export async function callOwnersApi(options: OwnersApiCallOptions): Promise<Owne
   }
 
   if (!response.ok) {
+    const errorMessage = extractOwnersApiErrorMessage(json.error, response.status);
     throw new OwnersApiError(
-      json.error || `Falha na API de sócios/proprietários (HTTP ${response.status})`,
+      errorMessage,
       response.status,
       {
         ...json,
+        error: errorMessage,
         httpStatus: response.status,
       },
     );

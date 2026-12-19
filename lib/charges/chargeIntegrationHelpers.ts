@@ -69,12 +69,28 @@ export function countSelectedGeneratableCharges(params: {
   ownerReadOnly: boolean;
   installmentsDataReady?: boolean;
   resolveProvider?: (row: FinanceReceiptRow) => ChargesEmitProvider;
+  /** Parcelas C6 que o servidor autorizou emitir nesta sessão. */
+  c6EmitAuthorizedIds?: ReadonlySet<string> | Iterable<string>;
 }): number {
+  const c6Authorized = new Set(
+    params.c6EmitAuthorizedIds
+      ? Array.from(params.c6EmitAuthorizedIds).map((id) => String(id))
+      : [],
+  );
   let count = 0;
   for (const installmentId of params.selectedIds) {
     const row = params.payments.find((p) => String(p.id) === installmentId);
     if (!row) continue;
     const provider = params.resolveProvider?.(row) ?? 'ASAAS_COMPANY';
+    if (provider === 'C6') {
+      if (params.ownerReadOnly) continue;
+      if (params.installmentsDataReady === false) continue;
+      if (isInstallmentPaidForCharges(row)) continue;
+      if (params.chargesByInstallment[installmentId]?.asaasPaymentId) continue;
+      if (!c6Authorized.has(String(installmentId))) continue;
+      count += 1;
+      continue;
+    }
     const isInter = provider === 'INTER';
     if (
       canGenerateAsaasCharge({
