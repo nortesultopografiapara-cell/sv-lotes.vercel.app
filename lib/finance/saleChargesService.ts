@@ -13,9 +13,11 @@ import {
 import { isC6EmissionActivated } from '@/lib/banking/c6/c6EmissionAuthorization';
 import { resolveSaleChargesProvider } from '@/lib/finance/saleChargesProvider';
 import {
+  groupedScheduleFollowsLegacyRules,
   isMissingScheduleGroupColumn,
   mergeScheduleGroups,
 } from '@/lib/finance/recantoReceiptSchedule';
+import { loadSaleSignalScheduleMode } from '@/lib/finance/legacyGroupedScheduleServer';
 import { isRecantoSeparateSignalAllowed } from '@/lib/recantoSeparateSignalRuntime';
 import {
   createCompanyInstallmentCharge,
@@ -309,12 +311,18 @@ export async function getSaleChargesSummary(
     });
   }
 
+  const legacyGroupedSchedule = groupedScheduleFollowsLegacyRules({
+    saleScheduleMode: await loadSaleSignalScheduleMode(admin, saleId),
+    receipts: installments,
+  });
+
   return buildSaleChargesSummaryFromRows({
     saleId,
     companyId,
     installments,
     charges,
     separateScheduleAuthorized: (row) =>
+      legacyGroupedSchedule ||
       isRecantoSeparateSignalAllowed(
         row.company_id || row.tenant_id || companyId,
         row.project_id,

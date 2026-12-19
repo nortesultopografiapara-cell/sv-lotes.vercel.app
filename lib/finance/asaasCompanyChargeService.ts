@@ -65,7 +65,8 @@ import {
 import { assertCompanyAsaasEnabled } from './companyAsaasAccess';
 import { ASAAS_BOLETO_MIN_AMOUNT } from '@/lib/saasMasterConfig';
 import { FINANCE_RECEIPTS_CHARGE_SELECT } from './financeReceiptsEmbed';
-import { isMissingScheduleGroupColumn } from '@/lib/finance/recantoReceiptSchedule';
+import { isMissingScheduleGroupColumn, readReceiptScheduleGroup } from '@/lib/finance/recantoReceiptSchedule';
+import { saleGroupedScheduleFollowsLegacyRules } from '@/lib/finance/legacyGroupedScheduleServer';
 import {
   isValidBrazilianTaxDocument,
   resolveCustomerDocumentDigits,
@@ -93,6 +94,7 @@ type InstallmentRow = {
   amount: number;
   status: string;
   schedule_group?: string | null;
+  legacy_grouped_schedule?: boolean;
   customers?: Pick<CustomerRecord, 'name' | 'cpf_cnpj' | 'document' | 'email' | 'phone'> | null;
   sales?: {
     financial_account_id?: string | null;
@@ -244,10 +246,17 @@ async function loadInstallment(
     throw new Error(grouped.error.message);
   }
   const projectId = row.project_id || row.sales?.project_id || null;
+  const legacyGroupedSchedule =
+    readReceiptScheduleGroup({ schedule_group: scheduleGroup }) !== 'LEGACY'
+    && (await saleGroupedScheduleFollowsLegacyRules(admin, {
+      saleId: row.sale_id,
+      companyId: row.company_id || row.tenant_id || companyId,
+    }));
   assertAsaasSeparateScheduleChargeAllowed({
     scheduleGroup,
     companyId: row.company_id || row.tenant_id,
     projectId,
+    legacyGroupedSchedule,
   });
   const rowCompanyId = row.company_id || row.tenant_id;
   if (rowCompanyId && rowCompanyId !== companyId) {
@@ -266,7 +275,12 @@ async function loadInstallment(
     throw new Error('Parcela cancelada não gera cobrança.');
   }
 
-  return { ...row, schedule_group: scheduleGroup, project_id: projectId };
+  return {
+    ...row,
+    schedule_group: scheduleGroup,
+    legacy_grouped_schedule: legacyGroupedSchedule,
+    project_id: projectId,
+  };
 }
 
 function resolvePayerDocument(customer: InstallmentRow['customers']): string {
@@ -286,7 +300,7 @@ function assertPayerDocumentPresent(customer: InstallmentRow['customers']): stri
 
 function buildChargeDescription(installment: InstallmentRow): string {
   return buildAsaasInstallmentChargeDescription({
-    scheduleGroup: installment.schedule_group,
+    scheduleGroup: installment.legacy_grouped_schedule ? null : installment.schedule_group,
     installmentNumber: installment.installment_number,
     contractNumber: installment.sales?.contracts?.[0]?.contract_number,
   });

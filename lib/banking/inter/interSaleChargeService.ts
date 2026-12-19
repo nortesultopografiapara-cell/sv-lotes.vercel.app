@@ -7,8 +7,14 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { resolveChargePayer } from '@/lib/buyerLegalEntity';
 import {
   assertSeparateScheduleChargeAllowed,
+  groupedScheduleFollowsLegacyRules,
   isMissingScheduleGroupColumn,
+  readReceiptScheduleGroup,
 } from '@/lib/finance/recantoReceiptSchedule';
+import {
+  loadSaleSignalScheduleMode,
+  saleGroupedScheduleFollowsLegacyRules,
+} from '@/lib/finance/legacyGroupedScheduleServer';
 import {
   createInterCobranca,
   fetchInterCobrancaByCodigo,
@@ -474,12 +480,17 @@ export async function getInterSaleChargesSummary(
   );
 
   const charges = [...chargeMap.values()].map((row) => bankChargeToSummaryLike(row, companyId));
+  const legacyGroupedSchedule = groupedScheduleFollowsLegacyRules({
+    saleScheduleMode: await loadSaleSignalScheduleMode(admin, saleId),
+    receipts: installments,
+  });
 
   const summary = buildSaleChargesSummaryFromRows({
     saleId,
     companyId,
     installments,
     charges,
+    separateScheduleAuthorized: () => legacyGroupedSchedule,
     context: {
       customerName: ctx.customerName,
       customerEmail: ctx.customerEmail,
@@ -625,7 +636,15 @@ export async function createInterInstallmentCharge(
   const scheduleGroup = isMissingScheduleGroupColumn(grouped.error)
     ? null
     : ((grouped.data as unknown as { schedule_group?: string | null } | null)?.schedule_group ?? null);
-  assertSeparateScheduleChargeAllowed({ schedule_group: scheduleGroup });
+  if (
+    readReceiptScheduleGroup({ schedule_group: scheduleGroup }) !== 'LEGACY'
+    && !(await saleGroupedScheduleFollowsLegacyRules(admin, {
+      saleId: receipt.sale_id,
+      companyId: input.companyId,
+    }))
+  ) {
+    assertSeparateScheduleChargeAllowed({ schedule_group: scheduleGroup });
+  }
   const rowCompany = String(receipt.company_id || receipt.tenant_id || '');
   if (rowCompany && rowCompany !== input.companyId) {
     throw new Error('Parcela não pertence a esta empresa.');

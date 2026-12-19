@@ -14,6 +14,11 @@ import {
   isPaidFinanceReceipt,
   isSignalScheduleReceipt,
 } from '@/lib/saleEditFinanceRecalc';
+import {
+  formContractDownPayment,
+  normalizeInstallmentDefinitionMode,
+  type SaleCadastralFormLike,
+} from '@/lib/saleCadastralEdit';
 
 export const DUE_DATE_EDIT_CHARGES_BLOCKED_MESSAGE =
   'Não é possível alterar os vencimentos porque existem cobranças bancárias vinculadas a esta venda. Para realizar a alteração, será necessário solicitar autorização e confirmar o cancelamento das cobranças, desde que não existam pagamentos ou contrato assinado.';
@@ -32,6 +37,12 @@ export const DUE_DATE_EDIT_CROSS_SCHEDULE_CONFIRM_MESSAGE =
 
 export const DUE_DATE_EDIT_SUCCESS_REGENERATE_PROMPT =
   'Vencimentos atualizados com sucesso. Deseja regenerar o contrato com as novas datas?';
+
+export const DUE_DATE_EDIT_WITH_CADASTRAL_MESSAGE =
+  'Esta gravação mistura dados do cliente e vencimentos. Salve primeiro os dados do cliente e depois altere os vencimentos. Nada foi salvo.';
+
+export const DUE_DATE_EDIT_PAID_ENTRY_MESSAGE =
+  'A entrada já foi paga. O vencimento dela permanece como registrado. Nenhuma data foi alterada.';
 
 export const DUE_DATE_EDIT_NOT_DUE_ONLY_MESSAGE =
   'Este caminho aceita apenas alteração de vencimentos. Valores, quantidade de parcelas e modalidade financeira permanecem bloqueados aqui.';
@@ -120,6 +131,34 @@ export type DueDateReceiptRef = {
   due_date?: string | null;
 };
 
+/**
+ * Venda antiga sem first_installment_due_date / down_payment_due_date gravados:
+ * as datas vigentes estão nos recebíveis. Sem isso a alteração de vencimento
+ * não é percebida pelos classificadores. Sinal separado já grava as datas.
+ */
+export function withEffectiveSaleDueDates<T extends Record<string, unknown>>(
+  sale: T,
+  receipts: DueDateReceiptRef[] | null | undefined,
+): T {
+  if (isSeparateSale(sale)) return sale;
+  const active = (receipts || []).filter((row) => !/cancel/i.test(String(row.status || '')));
+  const patch: Record<string, unknown> = {};
+  if (!day(sale.first_installment_due_date)) {
+    const first = active
+      .filter((row) => Number(row.installment_number) >= 1 && isLotScheduleReceipt(row))
+      .filter((row) => Boolean(day(row.due_date)))
+      .sort((a, b) => Number(a.installment_number) - Number(b.installment_number))[0];
+    if (first) patch.first_installment_due_date = day(first.due_date);
+  }
+  if (!day(sale.down_payment_due_date)) {
+    const entries = active.filter(
+      (row) => Number(row.installment_number) === 0 && Boolean(day(row.due_date)),
+    );
+    if (entries.length === 1) patch.down_payment_due_date = day(entries[0]!.due_date);
+  }
+  return Object.keys(patch).length ? { ...sale, ...patch } : sale;
+}
+
 /** Pagamento integral (não só residual/parcial). */
 export function isFullyPaidFinanceReceipt(row: {
   status?: string | null;
@@ -165,7 +204,11 @@ export function resolvePreservedPaidInitialSignal(input: {
 }): PreservedPaidInitialSignalResolution {
   const sale = input.sale || {};
   const separate = isSeparateSale(sale);
-  const expectedPaidAtSale = moneyNumber(sale.signal_paid_at_sale);
+  // Fora do sinal separado, a entrada contratual paga é o pagamento inicial.
+  const paidAtSale = moneyNumber(sale.signal_paid_at_sale);
+  const expectedPaidAtSale = !separate && !(Number.isFinite(paidAtSale) && paidAtSale > 0.009)
+    ? moneyNumber(sale.down_payment)
+    : paidAtSale;
   if (!Number.isFinite(expectedPaidAtSale) || expectedPaidAtSale <= 0.009) {
     return { status: 'none', preservedIds: [] };
   }
@@ -220,7 +263,8 @@ export function resolvePreservedPaidInitialSignal(input: {
         'O pagamento inicial não pôde ser classificado de forma inequívoca como sinal separado.',
     };
   }
-  if (!separate && isLotScheduleReceipt(chosen)) {
+  // Mesmo critério da RPC: só o grupo LOT explícito descarta a entrada.
+  if (!separate && String(chosen.schedule_group ?? chosen.scheduleGroup ?? '').trim().toUpperCase() === 'LOT') {
     return {
       status: 'inconclusive',
       preservedIds: [],
@@ -322,7 +366,7 @@ export function classifyDueDateOnlyEdit(input: {
   }
 
   const formFinal = form.final_value ?? form.lot_value;
-  const formDown = form.signal_contract_value ?? form.down_payment;
+  const formDown = formContractDownPayment(form as SaleCadastralFormLike);
   const moneyOrPlanChanged =
     (opt(form.payment_type) !== '' && opt(sale.payment_type) !== opt(form.payment_type)) ||
     (
@@ -362,7 +406,8 @@ export function classifyDueDateOnlyEdit(input: {
     ) ||
     (
       opt(form.installment_definition_mode) !== '' &&
-      opt(sale.installment_definition_mode) !== opt(form.installment_definition_mode)
+      normalizeInstallmentDefinitionMode(sale.installment_definition_mode)
+        !== normalizeInstallmentDefinitionMode(form.installment_definition_mode)
     ) ||
     (
       form.regular_installment_amount != null &&
@@ -571,6 +616,20 @@ export function planDueDateOnlyUpdates(input: {
     };
   }
   const preservedIds = new Set(preservedResolution.preservedIds);
+
+  if (
+    !input.separate
+    && input.classification.entryDueChanged
+    && !input.classification.lotDueChanged
+    && preservedResolution.status === 'preserved'
+  ) {
+    return {
+      updates: [],
+      salePatch: {},
+      blocked: DUE_DATE_EDIT_PAID_ENTRY_MESSAGE,
+      preservedPaidInitialIds: [...preservedIds],
+    };
+  }
 
   if (countBlockingPaidReceipts(active, preservedIds) > 0) {
     return {

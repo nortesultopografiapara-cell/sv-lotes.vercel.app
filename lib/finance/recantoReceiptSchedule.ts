@@ -143,13 +143,39 @@ export function assertNoActiveChargeForReceipt(
   }
 }
 
+function isCanceledScheduleReceipt(row: ScheduleReceiptRef): boolean {
+  const status = String(row.status || '').trim().toLowerCase();
+  return status === 'cancelado' || status === 'cancelada' || status === 'canceled' || status === 'cancelled';
+}
+
+/**
+ * Venda antiga cujas parcelas foram apenas identificadas como SIGNAL/LOT.
+ * Fora do modo SEPARATE e sem número repetido entre grupos, cobrança e distrato
+ * seguem a regra da venda antiga. Sinal separado de verdade continua bloqueado.
+ */
+export function groupedScheduleFollowsLegacyRules(input: {
+  saleScheduleMode?: string | null;
+  receipts: ScheduleReceiptRef[];
+}): boolean {
+  if (String(input.saleScheduleMode || '').trim().toUpperCase() === 'SEPARATE') return false;
+  const active = input.receipts.filter((row) => !isCanceledScheduleReceipt(row));
+  if (!saleHasSeparateSchedule(active)) return true;
+  const numbers = active.map(numberOf);
+  if (numbers.some((n) => !Number.isFinite(n))) return false;
+  return new Set(numbers).size === numbers.length;
+}
+
 export function assertSeparateScheduleRecalcSupported(rows: ScheduleReceiptRef[]): void {
   if (saleHasSeparateSchedule(rows)) {
     throw new Error(SEPARATE_SIGNAL_RECALC_BLOCKED_MESSAGE);
   }
 }
 
-export function assertSeparateScheduleReleaseSupported(rows: ScheduleReceiptRef[]): void {
+export function assertSeparateScheduleReleaseSupported(
+  rows: ScheduleReceiptRef[],
+  saleScheduleMode?: string | null,
+): void {
+  if (groupedScheduleFollowsLegacyRules({ saleScheduleMode, receipts: rows })) return;
   if (saleHasSeparateSchedule(rows)) {
     throw new Error(SEPARATE_SIGNAL_RELEASE_BLOCKED_MESSAGE);
   }

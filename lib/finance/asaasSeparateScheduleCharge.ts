@@ -19,8 +19,10 @@ export function asaasSeparateScheduleChargeAllowed(input: {
   companyId?: string | null;
   projectId?: string | null;
   env?: RecantoSeparateSignalEnv;
+  legacyGroupedSchedule?: boolean;
 }): boolean {
   if (readReceiptScheduleGroup({ schedule_group: input.scheduleGroup }) === 'LEGACY') return true;
+  if (input.legacyGroupedSchedule === true) return true;
   return isRecantoSeparateSignalAllowed(input.companyId, input.projectId, input.env);
 }
 
@@ -29,6 +31,7 @@ export function assertAsaasSeparateScheduleChargeAllowed(input: {
   companyId?: string | null;
   projectId?: string | null;
   env?: RecantoSeparateSignalEnv;
+  legacyGroupedSchedule?: boolean;
 }): void {
   if (!asaasSeparateScheduleChargeAllowed(input)) {
     throw new Error(SEPARATE_SIGNAL_CHARGE_BLOCKED_MESSAGE);

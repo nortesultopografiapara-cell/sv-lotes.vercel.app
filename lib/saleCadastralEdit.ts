@@ -10,6 +10,9 @@ import { SALE_SPOUSE_DB_FIELDS } from '@/lib/saleSpouseFields';
 export const SALE_CADASTRAL_EDIT_CPF_LOCKED_MESSAGE =
   'Não é possível alterar o CPF/CNPJ deste cliente enquanto houver pagamentos ou cobranças bancárias vinculadas à venda.';
 
+export const SALE_CADASTRAL_EDIT_TITLE_TRANSFER_MESSAGE =
+  'O CPF/CNPJ e o nome informados são de outra pessoa. Troca de comprador não é correção cadastral: use Disponibilizar → Alterar venda → Transferência de titularidade.';
+
 export const SALE_CADASTRAL_EDIT_FINANCIAL_MESSAGE =
   'A alteração inclui campos financeiros. Use a edição completa da venda.';
 
@@ -40,7 +43,8 @@ export type SaleCadastralEditIntent =
   | 'noop'
   | 'cadastral'
   | 'financial'
-  | 'cpf_forbidden';
+  | 'cpf_forbidden'
+  | 'title_transfer';
 
 export type SaleCadastralFormLike = {
   name?: string | null;
@@ -155,6 +159,44 @@ export function saleHasCpfLockingFinancialLinks(input: {
   );
 }
 
+/** Venda antiga sem modo gravado foi definida por quantidade de parcelas. */
+export function normalizeInstallmentDefinitionMode(value: unknown): string {
+  return String(value ?? '').trim().toUpperCase() || 'BY_COUNT';
+}
+
+/** O formulário fora do sinal separado envia signal_contract_value vazio; vale a entrada. */
+export function formContractDownPayment(form: SaleCadastralFormLike): string | null | undefined {
+  const signal = String(form.signal_contract_value ?? '').trim();
+  return signal !== '' ? form.signal_contract_value : form.down_payment;
+}
+
+function nameTokens(value: unknown): string[] {
+  return String(value ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .split(/[^A-Z0-9]+/)
+    .filter((token) => token.length >= 2 && !['DA', 'DE', 'DO', 'DAS', 'DOS', 'E'].includes(token));
+}
+
+/**
+ * CPF/CNPJ e nome trocados juntos indicam outro comprador, não correção de cadastro.
+ * Correção de grafia mantém o primeiro nome e a maior parte dos sobrenomes.
+ */
+export function customerChangeLooksLikeTitleTransfer(
+  before: Record<string, unknown> | null | undefined,
+  form: SaleCadastralFormLike,
+): boolean {
+  if (!customerDocumentDigitsChanged(before, form)) return false;
+  const previous = nameTokens(before?.name);
+  const next = nameTokens(form.name);
+  if (!previous.length || !next.length) return false;
+  if (previous[0] !== next[0]) return true;
+  const nextSet = new Set(next);
+  const shared = previous.filter((token) => nextSet.has(token)).length;
+  return shared * 2 < Math.max(previous.length, next.length);
+}
+
 export function hasSaleFinancialFormChanges(input: {
   saleBefore: Record<string, unknown>;
   form: SaleCadastralFormLike;
@@ -209,9 +251,9 @@ export function hasSaleFinancialFormChanges(input: {
     typeof form.generate_residual_installment === 'boolean'
     && Boolean(sale.has_residual_installment) !== form.generate_residual_installment;
 
-  const modeBefore = opt(sale.installment_definition_mode);
+  const modeBefore = normalizeInstallmentDefinitionMode(sale.installment_definition_mode);
   const modeNext = opt(form.installment_definition_mode);
-  const modeChanged = modeNext !== '' && modeBefore !== modeNext;
+  const modeChanged = modeNext !== '' && modeBefore !== normalizeInstallmentDefinitionMode(modeNext);
 
   const regularChanged =
     form.regular_installment_amount != null
@@ -226,7 +268,7 @@ export function hasSaleFinancialFormChanges(input: {
     opt(sale.payment_type) !== opt(form.payment_type)
     || Number(sale.installments_count || 0) !== Number(form.installments_count || 0)
     || !sameMoney(sale.total_value ?? sale.agreed_price, form.final_value ?? form.lot_value)
-    || !sameMoney(sale.down_payment, form.signal_contract_value ?? form.down_payment)
+    || !sameMoney(sale.down_payment, formContractDownPayment(form))
     || !sameMoney(sale.discount, form.discount_value)
     || modeChanged
     || regularChanged
@@ -299,6 +341,10 @@ export function classifySaleCadastralEdit(input: {
   const financial = hasSaleFinancialFormChanges(input);
   const cadastral = hasSaleCadastralFormChanges(input);
   const cpfChanged = customerDocumentDigitsChanged(input.customerBefore, input.form);
+
+  if (customerChangeLooksLikeTitleTransfer(input.customerBefore, input.form)) {
+    return { intent: 'title_transfer', reason: SALE_CADASTRAL_EDIT_TITLE_TRANSFER_MESSAGE };
+  }
 
   if (cpfChanged) {
     if (

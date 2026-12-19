@@ -13,6 +13,7 @@ import {
   DUE_DATE_EDIT_NOT_DUE_ONLY_MESSAGE,
   planDueDateOnlyUpdates,
   probeDueDateEditBankAndFinanceState,
+  withEffectiveSaleDueDates,
   type DueDateReceiptRef,
 } from '@/lib/saleDueDateEdit';
 
@@ -92,7 +93,24 @@ export async function applySaleDueDateEdit(
     );
   }
 
-  const saleBefore = sale as Record<string, unknown>;
+  const { data: receiptRows, error: receiptErr } = await admin
+    .from('finance_receipts')
+    .select(
+      'id, status, paid_at, paid_amount, amount, installment_number, schedule_group, due_date',
+    )
+    .eq('sale_id', saleId);
+  if (receiptErr) {
+    throw new SaleDueDateEditError(
+      DUE_DATE_EDIT_INCONCLUSIVE_BLOCKED_MESSAGE,
+      'RECEIPTS_INCONCLUSIVE',
+      409,
+    );
+  }
+
+  const saleBefore = withEffectiveSaleDueDates(
+    sale as Record<string, unknown>,
+    (receiptRows || []) as DueDateReceiptRef[],
+  );
   const classification = classifyDueDateOnlyEdit({
     saleBefore,
     form: input.form,
@@ -126,20 +144,6 @@ export async function applySaleDueDateEdit(
       eligibility.code === 'signed' || eligibility.code === 'charges' || eligibility.code === 'paid'
         ? 409
         : 400,
-    );
-  }
-
-  const { data: receiptRows, error: receiptErr } = await admin
-    .from('finance_receipts')
-    .select(
-      'id, status, paid_at, paid_amount, amount, installment_number, schedule_group, due_date',
-    )
-    .eq('sale_id', saleId);
-  if (receiptErr) {
-    throw new SaleDueDateEditError(
-      DUE_DATE_EDIT_INCONCLUSIVE_BLOCKED_MESSAGE,
-      'RECEIPTS_INCONCLUSIVE',
-      409,
     );
   }
 

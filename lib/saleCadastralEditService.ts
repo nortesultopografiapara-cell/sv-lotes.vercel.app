@@ -15,6 +15,7 @@ import {
 } from '@/lib/saleCadastralEdit';
 import { isPartnerPanelAdmin } from '@/lib/partnerPanelAdmin';
 import { isPaidFinanceReceipt } from '@/lib/saleEditFinanceRecalc';
+import { withEffectiveSaleDueDates, type DueDateReceiptRef } from '@/lib/saleDueDateEdit';
 
 export class SaleCadastralEditError extends Error {
   code: string;
@@ -252,7 +253,7 @@ export async function applySaleCadastralEdit(
 
   const { data: receiptRows } = await admin
     .from('finance_receipts')
-    .select('id, status, paid_at')
+    .select('id, status, paid_at, installment_number, due_date, schedule_group')
     .eq('sale_id', input.saleId);
   const receiptIds = (receiptRows || []).map((row) => String(row.id));
   const saleLocks = await countLinkedCharges(admin, input.saleId, receiptIds);
@@ -275,7 +276,10 @@ export async function applySaleCadastralEdit(
       };
 
   const classification = classifySaleCadastralEdit({
-    saleBefore: sale as Record<string, unknown>,
+    saleBefore: withEffectiveSaleDueDates(
+      sale as Record<string, unknown>,
+      (receiptRows || []) as DueDateReceiptRef[],
+    ),
     customerBefore: customer as Record<string, unknown>,
     form: input.form,
     paidReceiptCount: customerLocks.paidReceiptCount,
@@ -283,6 +287,9 @@ export async function applySaleCadastralEdit(
     asaasChargeCount: customerLocks.asaasChargeCount,
   });
 
+  if (classification.intent === 'title_transfer') {
+    throw new SaleCadastralEditError(classification.reason, 'TITLE_TRANSFER_REQUIRED', 409);
+  }
   if (classification.intent === 'cpf_forbidden') {
     throw new SaleCadastralEditError(
       SALE_CADASTRAL_EDIT_CPF_LOCKED_MESSAGE,

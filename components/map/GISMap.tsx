@@ -132,11 +132,12 @@ import {
   updateSaleFromEdit,
   type SaleEditLoadedContext,
 } from "@/lib/saleEdit";
-import { classifySaleCadastralEdit } from "@/lib/saleCadastralEdit";
+import { classifySaleCadastralEdit, hasSaleCadastralFormChanges } from "@/lib/saleCadastralEdit";
 import {
   classifyDueDateOnlyEdit,
   DUE_DATE_EDIT_CROSS_SCHEDULE_CONFIRM_MESSAGE,
   DUE_DATE_EDIT_SUCCESS_REGENERATE_PROMPT,
+  DUE_DATE_EDIT_WITH_CADASTRAL_MESSAGE,
 } from "@/lib/saleDueDateEdit";
 import {
   parseBlockSideLength,
@@ -6340,7 +6341,7 @@ export default function GISMap({
                     final_value: data.final_value ?? data.lot_value,
                   },
                 });
-                if (cadastral.intent === 'cpf_forbidden') {
+                if (cadastral.intent === 'cpf_forbidden' || cadastral.intent === 'title_transfer') {
                   throw new Error(cadastral.reason);
                 }
                 let usedCadastralPath = false;
@@ -6407,6 +6408,15 @@ export default function GISMap({
                   },
                 });
                 if (dueOnlyClass.isDueDateOnly) {
+                  if (
+                    hasSaleCadastralFormChanges({
+                      customerBefore: ctx.customerBefore,
+                      saleBefore: ctx.saleBefore,
+                      form: data,
+                    })
+                  ) {
+                    throw new Error(DUE_DATE_EDIT_WITH_CADASTRAL_MESSAGE);
+                  }
                   let confirmCross = false;
                   if (dueOnlyClass.bothSchedulesChanged) {
                     const ok = confirm(

@@ -268,6 +268,81 @@ export function planSeparatedSignalScheduleEdit(input: {
   return { updates, deleteIds, inserts, blocked: null };
 }
 
+export const IN_PLACE_PROTECTED_RECEIPT_MESSAGE =
+  'A alteração muda valor ou vencimento de parcela com boleto emitido, ou remove parcela paga ou com boleto. Nenhuma alteração foi salva. Cancele a cobrança pelo fluxo próprio ou mantenha essas parcelas como estão.';
+
+/**
+ * Edição no lugar do cronograma da venda sem sinal separado, inclusive das parcelas
+ * antigas identificadas como SIGNAL/LOT com numeração única. Mantém UUID e grupo,
+ * preserva parcelas pagas e não altera parcela com cobrança ativa. Gravação pela RPC.
+ */
+export function planInPlaceScheduleEdit(input: {
+  receipts: FinanceReceiptRow[];
+  protectedIds: ReadonlySet<string>;
+  payloads: FinanceReceiptPayload[];
+}): {
+  updates: Array<{ id: string; due_date?: string; amount?: number }>;
+  deleteIds: string[];
+  inserts: FinanceReceiptPayload[];
+  blocked: string | null;
+} {
+  const empty = { updates: [], deleteIds: [], inserts: [] as FinanceReceiptPayload[] };
+  const active = input.receipts.filter((row) => !isCancelledFinanceReceipt(row));
+  const numbers = active.map((row) => Number(row.installment_number));
+  if (numbers.some((n) => !Number.isFinite(n)) || new Set(numbers).size !== numbers.length) {
+    return { ...empty, blocked: ambiguousInstallmentScheduleMessage(input.receipts) || AMBIGUOUS_INSTALLMENT_MESSAGE };
+  }
+  const grouped = active.some((row) => scheduleGroupOf(row) === 'SIGNAL' || scheduleGroupOf(row) === 'LOT');
+  const byNumber = new Map(input.payloads.map((payload) => [Number(payload.installment_number), payload]));
+  const seen = new Set<number>();
+  const updates: Array<{ id: string; due_date?: string; amount?: number }> = [];
+  const deleteIds: string[] = [];
+
+  for (const row of active) {
+    const number = Number(row.installment_number);
+    seen.add(number);
+    const next = byNumber.get(number);
+    if (isPaidFinanceReceipt(row)) {
+      // Entrada paga é valor contratado recebido: mudar exige estorno, não recálculo.
+      if (number <= 0 && (!next || Math.abs(Number(next.amount) - Number(row.amount)) > 0.009)) {
+        return { ...empty, blocked: SIGNAL_REVERSAL_REQUIRED_MESSAGE };
+      }
+      continue;
+    }
+    const charged = input.protectedIds.has(row.id);
+    if (!next) {
+      if (charged) return { ...empty, blocked: IN_PLACE_PROTECTED_RECEIPT_MESSAGE };
+      deleteIds.push(row.id);
+      continue;
+    }
+    const nextAmount = Number(next.amount);
+    const currentAmount = Number(row.amount);
+    const nextDue = String(next.due_date || '').slice(0, 10);
+    const currentDue = String(row.due_date || '').slice(0, 10);
+    const patch: { id: string; due_date?: string; amount?: number } = { id: row.id };
+    if (nextDue && nextDue !== currentDue) patch.due_date = nextDue;
+    if (Number.isFinite(nextAmount) && Math.abs(nextAmount - currentAmount) > 0.009) patch.amount = nextAmount;
+    if (patch.due_date == null && patch.amount == null) continue;
+    if (charged) return { ...empty, blocked: IN_PLACE_PROTECTED_RECEIPT_MESSAGE };
+    updates.push(patch);
+  }
+
+  const inserts = input.payloads
+    .filter((payload) => !seen.has(Number(payload.installment_number)))
+    .map((payload) => {
+      const row: FinanceReceiptPayload = {
+        ...payload,
+        status: 'pendente',
+        paid_amount: 0,
+        paid_at: null,
+      };
+      if (grouped) row.schedule_group = Number(payload.installment_number) <= 0 ? 'SIGNAL' : 'LOT';
+      return row;
+    });
+
+  return { updates, deleteIds, inserts, blocked: null };
+}
+
 export function planExplicitSeparateSignalEdit(input: {
   receipts: FinanceReceiptRow[];
   protectedIds: ReadonlySet<string>;

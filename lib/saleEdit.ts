@@ -13,6 +13,13 @@ import {
 } from '@/lib/customerIdentity';
 import { logCustomerAudit } from '@/lib/customerAudit';
 import {
+  customerChangeLooksLikeTitleTransfer,
+  customerDocumentDigitsChanged,
+  SALE_CADASTRAL_EDIT_CPF_LOCKED_MESSAGE,
+  SALE_CADASTRAL_EDIT_TITLE_TRANSFER_MESSAGE,
+  type SaleCadastralFormLike,
+} from '@/lib/saleCadastralEdit';
+import {
   formatCurrencyBRL,
   logLotAuditEvent,
   lotAuditContextFromBlock,
@@ -45,6 +52,7 @@ import {
   legacySignalPlanConflicts,
   lotPayloadsWithoutEmbeddedSignal,
   planExplicitSeparateSignalEdit,
+  planInPlaceScheduleEdit,
   planSeparatedSignalScheduleEdit,
   planFullFinanceRecalc,
   planPartialFinanceRecalc,
@@ -99,6 +107,8 @@ import {
 import {
   classifyDueDateOnlyEdit,
   DUE_DATE_EDIT_CHARGES_BLOCKED_MESSAGE,
+  withEffectiveSaleDueDates,
+  type DueDateReceiptRef,
 } from '@/lib/saleDueDateEdit';
 
 export function canEditCompletedSale(role?: string | null): boolean {
@@ -391,7 +401,7 @@ export async function loadSaleEditContext(
     customerId,
     lotPrice,
     form,
-    saleBefore: { ...sale },
+    saleBefore: withEffectiveSaleDueDates({ ...sale }, (receipts || []) as DueDateReceiptRef[]),
     customerBefore: { ...customerMerged },
   };
 }
@@ -480,23 +490,23 @@ export async function updateSaleFromEdit(
   };
 
   const customerPatch = mergeCustomerPatchFromForm(customerBefore, data);
-
-  await logCustomerAudit(supabase, {
-    customerId,
-    oldData: customerBefore,
-    newData: { ...customerBefore, ...customerPatch },
-    changedBy: userId,
-    source: 'sale_edit',
-  });
-
-  const { error: custUpdErr } = await supabase
-    .from('customers')
-    .update(customerPatch)
-    .eq('id', customerId);
-
-  if (custUpdErr) {
-    throw new Error(`Erro ao atualizar cliente: ${custUpdErr.message}`);
-  }
+  // Gravado só depois do financeiro: recusa não deixa cliente alterado pela metade.
+  const persistCustomerPatch = async () => {
+    await logCustomerAudit(supabase, {
+      customerId,
+      oldData: customerBefore,
+      newData: { ...customerBefore, ...customerPatch },
+      changedBy: userId,
+      source: 'sale_edit',
+    });
+    const { error: custUpdErr } = await supabase
+      .from('customers')
+      .update(customerPatch)
+      .eq('id', customerId);
+    if (custUpdErr) {
+      throw new Error(`Erro ao atualizar cliente: ${custUpdErr.message}`);
+    }
+  };
 
   const isRecanto = usesSplitDownPaymentFinance(contractModel);
   const signalContractValue = isRecanto
@@ -648,6 +658,10 @@ export async function updateSaleFromEdit(
     throw new Error(BALLOON_EDIT_LOCKED_MESSAGE);
   }
 
+  if ((financePlanChanged || balloonChanged) && await saleHasSignedContract(supabase, saleId)) {
+    throw new Error(SALE_EDIT_SIGNED_FINANCE_LOCKED_MESSAGE);
+  }
+
   const { data: existingReceipts, error: existingReceiptsErr } = await supabase
     .from('finance_receipts')
     .select('id, status, paid_at, installment_number, amount, due_date')
@@ -668,6 +682,17 @@ export async function updateSaleFromEdit(
   }>;
 
   const groupedRows = await receiptRowsWithScheduleGroup(supabase, saleId, receiptRows);
+
+  const cadastralForm = data as unknown as SaleCadastralFormLike;
+  if (customerChangeLooksLikeTitleTransfer(customerBefore, cadastralForm)) {
+    throw new Error(SALE_CADASTRAL_EDIT_TITLE_TRANSFER_MESSAGE);
+  }
+  if (customerDocumentDigitsChanged(customerBefore, cadastralForm)) {
+    const linked = groupedRows.some((row) => isPaidReceipt(row))
+      || (await protectedFinanceReceiptIds(supabase, saleId, groupedRows.map((row) => row.id))).size > 0;
+    if (linked) throw new Error(SALE_CADASTRAL_EDIT_CPF_LOCKED_MESSAGE);
+  }
+
   const proposedSignalCents = (value: unknown) => {
     const amount = Number(value);
     return Number.isFinite(amount) ? Math.round(amount * 100) : null;
@@ -692,7 +717,8 @@ export async function updateSaleFromEdit(
   ) {
     throw new Error(SEPARATE_SIGNAL_RECALC_BLOCKED_MESSAGE);
   }
-  if (rewriteReceipts) {
+  // Identificação SIGNAL/LOT só no modelo de sinal dividido; os demais editam no lugar.
+  if (rewriteReceipts && isRecanto) {
     const classification = classifyLegacySchedule({
       totalCents: Math.round(Number(saleBefore.total_value ?? saleBefore.agreed_price ?? 0) * 100),
       downPaymentCents: Math.round(Number(saleBefore.down_payment ?? 0) * 100),
@@ -799,6 +825,33 @@ export async function updateSaleFromEdit(
       paidAtAct,
       actDueDate: String(data.down_payment_due_date || '').slice(0, 10),
       balance,
+    });
+    if (separatedPlan.blocked) throw new Error(separatedPlan.blocked);
+  } else if (!isRecanto && rewriteReceipts) {
+    preparedPayloads = buildSaleEditFinancePayloads(
+      tenantId,
+      saleId,
+      customerId,
+      brokerId,
+      lot,
+      data,
+      { contractModel, financialAccountId: data.financial_account_id || null },
+    );
+    if (groupedRows.some((row) => isPaidReceipt(row))) {
+      const partial = planPartialFinanceRecalc(groupedRows, preparedPayloads, data.final_value, financeOptions);
+      if (
+        partial.needsConfirm
+        && !(typeof window !== 'undefined' && window.confirm(
+          'Existem parcelas já pagas. As parcelas em aberto serão recalculadas. Deseja continuar?',
+        ))
+      ) {
+        throw new Error('Alteração financeira cancelada pelo usuário.');
+      }
+    }
+    separatedPlan = planInPlaceScheduleEdit({
+      receipts: groupedRows,
+      protectedIds: await protectedFinanceReceiptIds(supabase, saleId, groupedRows.map((row) => row.id)),
+      payloads: preparedPayloads,
     });
     if (separatedPlan.blocked) throw new Error(separatedPlan.blocked);
   } else if (groupedRows.some((row) => isSignalScheduleReceipt(row)) && rewriteReceipts) {
@@ -1125,6 +1178,8 @@ export async function updateSaleFromEdit(
     });
   }
 
+  await persistCustomerPatch();
+
 async function protectedFinanceReceiptIds(
   supabase: SupabaseClient,
   saleId: string,
@@ -1397,6 +1452,26 @@ function customerAuditHasChanges(
   return keys.some(
     (k) => String(before[k] ?? '') !== String(after[k] ?? ''),
   );
+}
+
+export const SALE_EDIT_SIGNED_FINANCE_LOCKED_MESSAGE =
+  'O contrato desta venda está assinado. Valores, quantidade de parcelas, entrada e forma de pagamento só mudam por aditivo contratual. Nenhuma alteração foi salva. Dados cadastrais, corretor e conta recebedora continuam editáveis.';
+
+/** Mesmo critério de assinatura usado por apply_sale_edit_finance. */
+async function saleHasSignedContract(supabase: SupabaseClient, saleId: string): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('contracts')
+    .select('status, signature_status, pdf_signed_url')
+    .eq('sale_id', saleId);
+  if (error) {
+    throw new Error('Não foi possível confirmar a situação do contrato. Nenhuma alteração foi salva.');
+  }
+  return (data || []).some((row) => {
+    const record = row as { status?: string | null; signature_status?: string | null; pdf_signed_url?: string | null };
+    return ['assinado', 'signed'].includes(String(record.status || '').trim().toLowerCase())
+      || String(record.signature_status || '').trim().toUpperCase() === 'SIGNED'
+      || String(record.pdf_signed_url || '').trim() !== '';
+  });
 }
 
 async function receiptRowsWithScheduleGroup<T extends { id: string }>(

@@ -10,7 +10,9 @@ import {
   assertSeparateScheduleReleaseSupported,
   isMissingScheduleGroupColumn,
   mergeScheduleGroups,
+  SEPARATE_SIGNAL_RELEASE_BLOCKED_MESSAGE,
 } from '@/lib/finance/recantoReceiptSchedule';
+import { loadSaleSignalScheduleMode } from '@/lib/finance/legacyGroupedScheduleServer';
 import {
   listOpenInterBankChargeIdsForSale,
   resolveInterChargesForRelease,
@@ -784,7 +786,17 @@ async function loadSaleContext(
     );
   }
   const receipts = (receiptRows || []) as ReceiptRow[];
-  assertSeparateScheduleReleaseSupported(await attachReleaseScheduleGroups(admin, saleId, companyId, receipts));
+  try {
+    assertSeparateScheduleReleaseSupported(
+      await attachReleaseScheduleGroups(admin, saleId, companyId, receipts),
+      await loadSaleSignalScheduleMode(admin, saleId),
+    );
+  } catch (scheduleErr) {
+    if (scheduleErr instanceof Error && scheduleErr.message === SEPARATE_SIGNAL_RELEASE_BLOCKED_MESSAGE) {
+      throw releaseErr(scheduleErr.message, 409, 'SEPARATE_SIGNAL_RELEASE_BLOCKED', 'load_preview');
+    }
+    throw scheduleErr;
+  }
 
   const { data: chargeRows } = await admin
     .from('company_asaas_charges')
