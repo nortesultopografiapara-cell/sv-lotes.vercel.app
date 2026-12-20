@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createAdminSupabase, getRequestAuthUser } from '@/lib/supabase/server';
 import {
+  canIssueDocumentValidation,
   DocumentValidationIssueError,
   issueDocumentValidation,
 } from '@/lib/documentValidation/service';
@@ -28,15 +29,15 @@ export async function POST(request: Request) {
 
   const { data: profile, error: profileError } = await admin
     .from('users')
-    .select('id, tenant_id, status')
+    .select('id, tenant_id, status, role')
     .eq('id', user.id)
     .maybeSingle();
   if (profileError) {
     return NextResponse.json({ error: 'Validação indisponível.' }, { status: 503 });
   }
   const companyId = String(profile?.tenant_id || '').trim();
-  if (!profile || !companyId || String(profile.status || 'ACTIVE').toUpperCase() === 'INACTIVE') {
-    return NextResponse.json({ error: 'Usuário sem empresa ativa.' }, { status: 403 });
+  if (!profile || !companyId || !canIssueDocumentValidation(profile)) {
+    return NextResponse.json({ error: 'Usuário sem permissão para emitir documentos da empresa.' }, { status: 403 });
   }
 
   if (!recordMemoryRateLimitHit(rateLimitStore, `issue:${user.id}`, RATE_LIMIT).allowed) {

@@ -12,11 +12,13 @@ import {
   normalizeDocumentValidationCode,
 } from '../lib/documentValidation/code';
 import {
+  canIssueDocumentValidation,
+  DOCUMENT_VALIDATION_TYPES,
   DocumentValidationIssueError,
   hashDocumentValidationCode,
   issueDocumentValidation,
   lookupDocumentValidation,
-  sanitizeDocumentType,
+  resolveDocumentType,
 } from '../lib/documentValidation/service';
 
 let failures = 0;
@@ -115,9 +117,23 @@ async function main() {
   assert(normalizeDocumentValidationCode('x'.repeat(65)) === '', 'recusa entrada longa');
   assert(normalizeDocumentValidationCode(undefined) === '', 'recusa entrada ausente');
   assert(hashDocumentValidationCode(sample) !== sample && hashDocumentValidationCode(sample).length === 64, 'hash sha256');
-  assert(sanitizeDocumentType('<b>Fluxo</b>\u0000 de Caixa') === 'bFluxo/b de Caixa', 'tipo sem marcação nem controle');
-  assert(sanitizeDocumentType('') === 'Documento', 'tipo vazio vira Documento');
-  assert(sanitizeDocumentType('x'.repeat(200)).length === 80, 'tipo limitado a 80');
+  assert(resolveDocumentType('Fluxo de Caixa') === 'Fluxo de Caixa', 'tipo conhecido aceito');
+  for (const bad of ['', 'Contrato', 'Certidão de Quitação', '<b>Fluxo de Caixa</b>', 'fluxo de caixa', 'toString', null, 1]) {
+    assert(resolveDocumentType(bad) === null, `tipo desconhecido recusado: ${String(bad)}`);
+  }
+
+  // Perfis autorizados a emitir em nome da empresa
+  for (const role of ['ADMIN', 'admin', 'COMPANY_ADMIN', 'ADMIN_EMPRESA', 'SUPER_ADMIN', 'USER']) {
+    assert(canIssueDocumentValidation({ role, status: 'ACTIVE' }), `perfil ${role} emite`);
+  }
+  for (const role of ['BROKER', 'CORRETOR', 'corretor', 'OWNER', 'owner']) {
+    assert(!canIssueDocumentValidation({ role, status: 'ACTIVE' }), `perfil ${String(role)} não emite`);
+  }
+  for (const status of ['INACTIVE', 'inativo', 'BLOCKED', 'SUSPENDED']) {
+    assert(!canIssueDocumentValidation({ role: 'ADMIN', status }), `usuário ${status} não emite`);
+  }
+  assert(canIssueDocumentValidation({ role: 'ADMIN', status: null }), 'usuário sem status registrado emite');
+  assert(!canIssueDocumentValidation(null), 'sem perfil não emite');
 
   // 1. Código legítimo
   const tables = baseTables();
@@ -171,6 +187,13 @@ async function main() {
   });
   const cancelCode = (forCancelled as { code: string }).code;
   assert((await lookupDocumentValidation(admin, cancelCode)).status === 'valid', 'carnê de parcela ativa é válido');
+  tables.finance_receipts[0].status = 'pago';
+  assert((await lookupDocumentValidation(admin, cancelCode)).status === 'valid', 'pagamento posterior mantém o registro');
+  tables.finance_receipts[0].status = 'pendente';
+  assert(
+    (await lookupDocumentValidation(admin, cancelCode)).status === 'valid',
+    'estorno do Financeiro volta a parcela a pendente: registro continua confirmado (limitação documentada)',
+  );
   tables.finance_receipts[0].status = 'estornado';
   assert((await lookupDocumentValidation(admin, cancelCode)).status === 'cancelled', 'carnê de parcela estornada aparece cancelado');
   tables.finance_receipts.splice(0, 1);
@@ -221,6 +244,26 @@ async function main() {
     referenceId: "1' OR '1'='1",
   });
   assert(badId instanceof DocumentValidationIssueError && badId.status === 400, 'recusa id de referência malformado');
+  const unknownType = await issueOrError(admin, { companyId: COMPANY_A, issuedBy: USER_A, documentType: 'Contrato' });
+  assert(unknownType instanceof DocumentValidationIssueError && unknownType.status === 400, 'recusa tipo de documento inventado');
+  const carneWithoutRef = await issueOrError(admin, { companyId: COMPANY_A, issuedBy: USER_A, documentType: 'Recibo/Carnê' });
+  assert(carneWithoutRef instanceof DocumentValidationIssueError && carneWithoutRef.status === 400, 'carnê exige parcela');
+  const reportWithRef = await issueOrError(admin, {
+    companyId: COMPANY_A,
+    issuedBy: USER_A,
+    documentType: 'Fluxo de Caixa',
+    referenceType: 'finance_receipt',
+    referenceId: RECEIPT_A_CANCELLED,
+  });
+  assert(reportWithRef instanceof DocumentValidationIssueError && reportWithRef.status === 400, 'relatório não aceita parcela');
+  const missingReceipt = await issueOrError(admin, {
+    companyId: COMPANY_A,
+    issuedBy: USER_A,
+    documentType: 'Recibo/Carnê',
+    referenceType: 'finance_receipt',
+    referenceId: '77777777-7777-4777-8777-777777777777',
+  });
+  assert(missingReceipt instanceof DocumentValidationIssueError && missingReceipt.status === 403, 'parcela inexistente no banco é recusada');
   const movedCode = generateDocumentValidationCode();
   tables.document_validations.push({
     code_hash: hashDocumentValidationCode(movedCode),
@@ -266,12 +309,28 @@ async function main() {
   assert(page.includes('/api/validar?codigo='), 'página consulta a API');
   assert(/catch\s*\{[\s\S]{0,80}unavailable/.test(page), 'falha de rede na página vira indisponível');
   assert(/in MESSAGES \? json\.status : "unavailable"/.test(page), 'resposta desconhecida vira indisponível');
+  assert(
+    page.includes(
+      'Documento emitido pelo sistema anterior de validação. Não foi possível verificar automaticamente sua autenticidade. Para confirmação, entre em contato com a empresa emissora. Esta mensagem não significa que o documento esteja cancelado ou seja inválido.',
+    ),
+    'mensagem aprovada para documento antigo',
+  );
+  assert(page.includes('Esta consulta confirma apenas o registro de emissão'), 'página explicita que não confere o conteúdo');
+  assert(!page.includes('"Documento válido"'), 'página não afirma que o conteúdo é válido');
+  const footerTypes = [
+    ...read('app/finance/page.tsx').matchAll(/addProfessionalFooterAndSignature\([\s\S]{0,80}?'([^']+)'/g),
+    ...read('app/dashboard/brokers/page.tsx').matchAll(/addProfessionalFooterAndSignature\([\s\S]{0,80}?'([^']+)'/g),
+    ...read('lib/finance/reports/renderFinanceReportPdf.ts').matchAll(/withFooter\(doc, [^,]+, '([^']+)'\)/g),
+  ].map((m) => m[1]);
+  assert(footerTypes.length === 5, `cinco emissões com rodapé (${footerTypes.join(' | ')})`);
+  for (const t of footerTypes) assert(t in DOCUMENT_VALIDATION_TYPES, `tipo emitido reconhecido pelo servidor: ${t}`);
   const route = read('app/api/validar/route.ts');
   assert(route.includes('recordMemoryRateLimitHit') && route.includes('429'), 'rota pública com limite de consultas');
   assert(route.includes("'Cache-Control': 'no-store'"), 'rota pública sem cache');
   const issueRoute = read('app/api/document-validations/route.ts');
   assert(issueRoute.includes('getRequestAuthUser') && issueRoute.includes("status: 401"), 'emissão exige sessão');
   assert(!/body\.(companyId|tenantId|company_id|tenant_id)/.test(issueRoute), 'empresa nunca vem do corpo do pedido');
+  assert(issueRoute.includes('canIssueDocumentValidation(profile)'), 'emissão confere o perfil do usuário');
   const pdf = read('lib/pdfUtils.ts');
   assert(!pdf.includes('createDocumentValidationCode'), 'rodapé do PDF não sorteia código local');
   assert(pdf.includes('registerDocumentValidation'), 'rodapé do PDF registra no servidor');

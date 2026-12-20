@@ -5,9 +5,40 @@ import {
   generateDocumentValidationCode,
   normalizeDocumentValidationCode,
 } from '@/lib/documentValidation/code';
+import { isBrokerRole, isOwnerRole } from '@/lib/rolePermissions';
 
 export const DOCUMENT_VALIDATION_REFERENCE_TYPES = ['finance_receipt'] as const;
 export type DocumentValidationReferenceType = (typeof DOCUMENT_VALIDATION_REFERENCE_TYPES)[number];
+
+/** Tipos emitidos pelo sistema e a referência que cada um exige. */
+export const DOCUMENT_VALIDATION_TYPES: Record<string, DocumentValidationReferenceType | null> = {
+  'Recibo/Carnê': 'finance_receipt',
+  'Fluxo de Caixa': null,
+  'Relatório Financeiro Resumido': null,
+  'Relatório Financeiro Completo': null,
+  'Relatório de Corretores': null,
+};
+
+const INACTIVE_USER_STATUSES = new Set([
+  'INACTIVE',
+  'INATIVO',
+  'BLOCKED',
+  'BLOQUEADO',
+  'SUSPENDED',
+  'SUSPENSO',
+  'DISABLED',
+]);
+
+/**
+ * Emissão em nome da empresa: perfis com o Financeiro no menu. Corretor não acessa o Financeiro
+ * e proprietário é somente leitura.
+ */
+export function canIssueDocumentValidation(profile: { role?: unknown; status?: unknown } | null): boolean {
+  if (!profile) return false;
+  if (INACTIVE_USER_STATUSES.has(String(profile.status || '').trim().toUpperCase())) return false;
+  const role = typeof profile.role === 'string' ? profile.role : null;
+  return !isBrokerRole(role) && !isOwnerRole(role);
+}
 
 const CANCELLED_RECEIPT_STATUSES = new Set([
   'cancelado',
@@ -27,10 +58,9 @@ export function hashDocumentValidationCode(code: string): string {
   return createHash('sha256').update(`sv-document-validation:${code}`).digest('hex');
 }
 
-export function sanitizeDocumentType(raw: unknown): string {
-  const text = typeof raw === 'string' ? raw : '';
-  const clean = text.replace(/[\u0000-\u001f\u007f<>]/g, '').replace(/\s+/g, ' ').trim();
-  return clean.slice(0, 80) || 'Documento';
+export function resolveDocumentType(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  return Object.prototype.hasOwnProperty.call(DOCUMENT_VALIDATION_TYPES, raw) ? raw : null;
 }
 
 function companyDisplayName(row: Record<string, unknown> | null): string {
@@ -60,17 +90,24 @@ export async function issueDocumentValidation(
     referenceId?: unknown;
   },
 ): Promise<{ code: string; issuedAt: string }> {
+  const documentType = resolveDocumentType(input.documentType);
+  if (!documentType) {
+    throw new DocumentValidationIssueError('Tipo de documento não reconhecido.', 400);
+  }
+  const requiredReference = DOCUMENT_VALIDATION_TYPES[documentType];
+  const hasReference = input.referenceType != null || input.referenceId != null;
+  if (Boolean(requiredReference) !== hasReference) {
+    throw new DocumentValidationIssueError('Referência do documento inválida.', 400);
+  }
+
   let referenceType: DocumentValidationReferenceType | null = null;
   let referenceId: string | null = null;
 
-  if (input.referenceType != null || input.referenceId != null) {
-    if (
-      !DOCUMENT_VALIDATION_REFERENCE_TYPES.includes(input.referenceType as DocumentValidationReferenceType) ||
-      !isUuid(input.referenceId)
-    ) {
+  if (requiredReference) {
+    if (input.referenceType !== requiredReference || !isUuid(input.referenceId)) {
       throw new DocumentValidationIssueError('Referência do documento inválida.', 400);
     }
-    referenceType = input.referenceType as DocumentValidationReferenceType;
+    referenceType = requiredReference;
     referenceId = input.referenceId;
 
     const { data: receipt, error } = await admin
@@ -91,7 +128,7 @@ export async function issueDocumentValidation(
       code_hash: hashDocumentValidationCode(code),
       company_id: input.companyId,
       issued_by: input.issuedBy,
-      document_type: sanitizeDocumentType(input.documentType),
+      document_type: documentType,
       reference_type: referenceType,
       reference_id: referenceId,
     })

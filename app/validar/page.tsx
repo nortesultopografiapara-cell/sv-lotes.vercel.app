@@ -24,8 +24,8 @@ const MESSAGES: Record<
   { title: string; text: string; tone: "ok" | "warn" | "error" }
 > = {
   valid: {
-    title: "Documento válido",
-    text: "Este código foi registrado pelo SV LOTES na emissão do documento.",
+    title: "Registro de emissão confirmado",
+    text: "Este código foi registrado pela empresa emissora no SV LOTES quando o documento foi emitido.",
     tone: "ok",
   },
   revoked: {
@@ -35,7 +35,7 @@ const MESSAGES: Record<
   },
   cancelled: {
     title: "Documento cancelado ou substituído",
-    text: "A parcela vinculada a este documento foi cancelada, estornada ou não existe mais.",
+    text: "A parcela vinculada a este documento foi cancelada, excluída ou substituída depois da emissão.",
     tone: "warn",
   },
   not_found: {
@@ -44,8 +44,8 @@ const MESSAGES: Record<
     tone: "error",
   },
   legacy_unverifiable: {
-    title: "Código não verificável",
-    text: "Este formato de código foi usado antes do registro de validação e não pode ser confirmado automaticamente. Solicite a confirmação à empresa emissora.",
+    title: "Documento do sistema anterior de validação",
+    text: "Documento emitido pelo sistema anterior de validação. Não foi possível verificar automaticamente sua autenticidade. Para confirmação, entre em contato com a empresa emissora. Esta mensagem não significa que o documento esteja cancelado ou seja inválido.",
     tone: "warn",
   },
   invalid_format: {
@@ -156,6 +156,14 @@ function ValidarContent() {
           </>
         ) : null}
       </div>
+
+      {hasRecord ? (
+        <p className="mt-4 text-left text-xs text-gray-500 leading-relaxed">
+          Esta consulta confirma apenas o registro de emissão: empresa, tipo de documento e data. Ela não
+          confirma o conteúdo impresso, como nomes, valores, vencimentos ou situação de pagamento. Em caso
+          de dúvida sobre o conteúdo, confirme com a empresa emissora.
+        </p>
+      ) : null}
     </Shell>
   );
 }
