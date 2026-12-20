@@ -11,6 +11,7 @@
     "diagnose:txt": "tsx scripts/diagnose-civil3d-import.ts",
     "test:txt-mandatory": "tsx scripts/mandatory-txt-parser-tests.ts",
     "test:users-create-guard": "tsx scripts/mandatory-users-create-guard-tests.ts",
+    "test:document-validation": "tsx scripts/mandatory-document-validation-tests.ts",
     "test:txt-import-price-per-m2": "tsx scripts/mandatory-txt-import-price-per-m2-tests.ts",
     "test:side-mandatory": "tsx scripts/mandatory-side-classification-tests.ts",
     "test:confrontation-segment": "tsx scripts/mandatory-segment-confrontation-tests.ts",

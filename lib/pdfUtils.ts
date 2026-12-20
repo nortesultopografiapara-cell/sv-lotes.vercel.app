@@ -1,27 +1,31 @@
 import { jsPDF } from 'jspdf';
 import QRCode from 'qrcode';
 import {
-    createDocumentValidationCode,
-    getValidationUrl,
-} from '@/lib/pdfValidation';
+    registerDocumentValidation,
+    type DocumentValidationReference,
+} from '@/lib/documentValidation/client';
 
 export const addProfessionalFooterAndSignature = async (
     doc: jsPDF, 
     companyName: string, 
-    documentType: string
+    documentType: string,
+    reference?: DocumentValidationReference,
 ) => {
     const pageCount = doc.internal.getNumberOfPages();
     const timestamp = new Date().toLocaleString('pt-BR');
-    const hash = createDocumentValidationCode();
-    const validationUrl = getValidationUrl(hash);
+    const registered = await registerDocumentValidation(documentType, reference);
+    const hash = registered?.code ?? null;
 
     let qrBase64 = null;
-    try {
-        qrBase64 = await QRCode.toDataURL(validationUrl, { margin: 1, width: 256 });
-        console.log("[PDF] URL validação", validationUrl);
-        console.log("PDF_QRCODE_GENERATED");
-    } catch(err) {
-        console.error("Erro QR Code", err);
+    if (registered) {
+        try {
+            qrBase64 = await QRCode.toDataURL(registered.url, { margin: 1, width: 256 });
+            console.log("PDF_QRCODE_GENERATED");
+        } catch(err) {
+            console.error("Erro QR Code", err);
+        }
+    } else {
+        console.warn("[PDF] código de validação não registrado; documento sai sem QR");
     }
 
     // Add Signature Block on the last page
@@ -50,10 +54,14 @@ export const addProfessionalFooterAndSignature = async (
     doc.setFont('helvetica', 'normal');
     doc.text(`Responsável: ${companyName}`, 14, 60);
     doc.text(`Data/Hora: ${timestamp}`, 14, 65);
-    doc.text(`Código de Validação: ${hash}`, 14, 70);
-    doc.text("Escaneie para validar este relatório", 14, 76);
+    if (hash) {
+        doc.text(`Código de Validação: ${hash}`, 14, 70);
+        doc.text("Escaneie para validar este relatório", 14, 76);
+    } else {
+        doc.text("Código de validação indisponível no momento da emissão.", 14, 70);
+    }
     
-    if (qrBase64) {
+    if (hash && qrBase64) {
         const pageWidth = doc.internal.pageSize.getWidth();
         doc.addImage(qrBase64, 'PNG', pageWidth - 52, 38, 38, 38);
     }

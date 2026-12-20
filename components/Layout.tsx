@@ -509,6 +509,7 @@ export function Sidebar({ children }: { children: React.ReactNode }) {
   const isPublicStandalone =
     pathname === '/' ||
     pathname === '/demo' ||
+    pathname === '/validar' ||
     pathname.startsWith('/sign/') ||
     pathname.startsWith('/portal-cliente') ||
     ['/login', '/esqueci-senha', '/redefinir-senha', '/onboarding', '/verify-email', '/auth/callback'].some((route) =>

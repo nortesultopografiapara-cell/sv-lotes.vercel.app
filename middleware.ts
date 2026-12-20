@@ -94,6 +94,7 @@ export async function middleware(request: NextRequest) {
     '/api/cron',
     '/api/build-info',
     '/validar',
+    '/api/validar',
     '/validar-recibo',
     '/api/validar-recibo',
     '/api/company-lookup',

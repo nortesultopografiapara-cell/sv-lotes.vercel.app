@@ -1671,7 +1671,12 @@ export default function FinancePage() {
     doc.line(300, recY + 55, 500, recY + 55);
 
     const { addProfessionalFooterAndSignature } = await import('@/lib/pdfUtils');
-    await addProfessionalFooterAndSignature(doc, companyName, 'Recibo/Carnê');
+    await addProfessionalFooterAndSignature(
+      doc,
+      companyName,
+      'Recibo/Carnê',
+      p?.id ? { referenceType: 'finance_receipt', referenceId: String(p.id) } : undefined,
+    );
 
     doc.save(`Carne_${contractNo}_${dueDate.replace(/\//g,'')}.pdf`);
   };
