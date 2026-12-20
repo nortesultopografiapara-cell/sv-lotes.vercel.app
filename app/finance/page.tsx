@@ -1678,7 +1678,8 @@ export default function FinancePage() {
       p?.id ? { referenceType: 'finance_receipt', referenceId: String(p.id) } : undefined,
     );
 
-    doc.save(`Carne_${contractNo}_${dueDate.replace(/\//g,'')}.pdf`);
+    const { saveRegisteredPdf } = await import('@/lib/documentValidation/client');
+    await saveRegisteredPdf(doc, `Carne_${contractNo}_${dueDate.replace(/\//g,'')}.pdf`);
   };
 
   const enrichReceiptCashFlowItem = (item: CashFlowItem): CashFlowItem => {
@@ -2464,7 +2465,8 @@ export default function FinancePage() {
               const { addProfessionalFooterAndSignature } = await import('@/lib/pdfUtils');
               await addProfessionalFooterAndSignature(doc, companyName, 'Fluxo de Caixa');
 
-              doc.save(`fluxo_caixa_${prFilterProject}_${new Date().getTime()}.pdf`);
+              const { saveRegisteredPdf } = await import('@/lib/documentValidation/client');
+              await saveRegisteredPdf(doc, `fluxo_caixa_${prFilterProject}_${new Date().getTime()}.pdf`);
           }
       } catch (err: any) {
           console.error("Erro ao gerar relatório:", err);

@@ -765,7 +765,8 @@ export default function CorretoresPage() {
           const { addProfessionalFooterAndSignature } = await import('@/lib/pdfUtils');
           await addProfessionalFooterAndSignature(doc, companyName, 'Relatório de Corretores');
           
-          doc.save(`relatorio_corretores_${statsPeriod}_${Date.now()}.pdf`);
+          const { saveRegisteredPdf } = await import('@/lib/documentValidation/client');
+          await saveRegisteredPdf(doc, `relatorio_corretores_${statsPeriod}_${Date.now()}.pdf`);
           console.log("BROKER_PDF_GENERATED");
       } catch (err) {
           console.error("Erro pdf", err);

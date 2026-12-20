@@ -1,4 +1,5 @@
 import { addProfessionalFooterAndSignature } from '@/lib/pdfUtils';
+import { saveRegisteredPdf } from '@/lib/documentValidation/client';
 import type {
   CanonicalFinanceReport,
   CanonicalSplitLeg,
@@ -607,7 +608,7 @@ export async function downloadFinanceResumidoPdf(
   options: FinancePdfRenderOptions = {},
 ): Promise<void> {
   const doc = await buildFinanceResumidoPdf(report, options);
-  doc.save(financeReportFilename('resumido', 'pdf'));
+  await saveRegisteredPdf(doc, financeReportFilename('resumido', 'pdf'));
 }
 
 export async function downloadFinanceCompletoPdf(
@@ -615,5 +616,5 @@ export async function downloadFinanceCompletoPdf(
   options: FinancePdfRenderOptions = {},
 ): Promise<void> {
   const doc = await buildFinanceCompletoPdf(report, options);
-  doc.save(financeReportFilename('completo', 'pdf'));
+  await saveRegisteredPdf(doc, financeReportFilename('completo', 'pdf'));
 }

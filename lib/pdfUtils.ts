@@ -2,6 +2,7 @@ import { jsPDF } from 'jspdf';
 import QRCode from 'qrcode';
 import {
     registerDocumentValidation,
+    rememberDocumentValidation,
     type DocumentValidationReference,
 } from '@/lib/documentValidation/client';
 
@@ -14,6 +15,7 @@ export const addProfessionalFooterAndSignature = async (
     const pageCount = doc.internal.getNumberOfPages();
     const timestamp = new Date().toLocaleString('pt-BR');
     const registered = await registerDocumentValidation(documentType, reference);
+    rememberDocumentValidation(doc, registered);
     const hash = registered?.code ?? null;
 
     let qrBase64 = null;
