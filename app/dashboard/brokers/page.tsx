@@ -715,7 +715,14 @@ export default function CorretoresPage() {
              headStyles: { fillColor: [41, 128, 185], fontSize: 7, halign: 'center' },
              bodyStyles: { fontSize: 7, textColor: 50 },
              alternateRowStyles: { fillColor: [245, 245, 245] },
-             styles: { overflow: 'linebreak', cellWidth: 'wrap' },
+             styles: { overflow: 'linebreak', cellWidth: 'auto' },
+             margin: { top: 14, left: 14, right: 14, bottom: 18 },
+             columnStyles: {
+                3: { halign: 'center' },
+                4: { halign: 'right' },
+                5: { halign: 'right' },
+                6: { halign: 'right' },
+             },
              head: [['Corretor', 'Contato', 'CRECI', 'Vendas', 'Valor Vendido', 'Comissão Paga', 'Comissão Pendente', 'Status']],
              body: summaryRows.map(r => [
                 r.Nome,
@@ -745,7 +752,15 @@ export default function CorretoresPage() {
              headStyles: { fillColor: [52, 73, 94], fontSize: 7, halign: 'center' },
              bodyStyles: { fontSize: 7, textColor: 50 },
              alternateRowStyles: { fillColor: [245, 245, 245] },
-             styles: { overflow: 'linebreak', cellWidth: 'wrap' },
+             styles: { overflow: 'linebreak', cellWidth: 'auto' },
+             margin: { top: 14, left: 14, right: 14, bottom: 18 },
+             columnStyles: {
+                3: { halign: 'center' },
+                4: { halign: 'center' },
+                5: { cellWidth: 'wrap' },
+                6: { cellWidth: 'wrap' },
+                7: { cellWidth: 'wrap', halign: 'right' },
+             },
              head: [['Corretor', 'Cliente', 'Empreendimento', 'Quadra', 'Lote', 'Contrato', 'Data', 'Valor', 'Status']],
              body: detailRows.map(r => [
                 r.Corretor,
@@ -763,7 +778,9 @@ export default function CorretoresPage() {
           console.log("PDF_TEXT_WRAP_APPLIED");
           
           const { addProfessionalFooterAndSignature } = await import('@/lib/pdfUtils');
-          await addProfessionalFooterAndSignature(doc, companyName, 'Relatório de Corretores');
+          await addProfessionalFooterAndSignature(doc, companyName, 'Relatório de Corretores', undefined, {
+            contentEndY: (doc as any).lastAutoTable?.finalY ?? detailStartY,
+          });
           
           const { saveRegisteredPdf } = await import('@/lib/documentValidation/client');
           await saveRegisteredPdf(doc, `relatorio_corretores_${statsPeriod}_${Date.now()}.pdf`);

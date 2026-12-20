@@ -28,6 +28,15 @@ import {
 const NAVY: [number, number, number] = [30, 64, 107];
 const TEAL: [number, number, number] = [13, 115, 119];
 const HEAD = { fillColor: NAVY as [number, number, number], textColor: 255, fontStyle: 'bold' as const };
+const TABLE_MARGIN = { top: 14, left: 14, right: 14, bottom: 18 };
+const SPLIT_TABLE_MARGIN = { ...TABLE_MARGIN, left: 16 };
+
+/** jsPDF com fonte padrão não tem o sinal U+2212 nem precisa dos nomes técnicos de coluna. */
+function pdfReadableText(text: string): string {
+  return text
+    .replace(/\u2212/g, '-')
+    .replace(/\s*\((?:due_date|paid_at|movement_date)[^)]*\)/g, '');
+}
 
 type JsPdfDoc = import('jspdf').jsPDF;
 type AutoTableFn = (doc: JsPdfDoc, options: Record<string, unknown>) => void;
@@ -38,6 +47,13 @@ export type FinancePdfRenderOptions = {
 
 function lastTableY(doc: JsPdfDoc, fallback: number): number {
   return ((doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY || fallback) + 8;
+}
+
+/** Evita título de seção sozinho no pé da página. */
+function sectionStartY(doc: JsPdfDoc, y: number, neededMm = 28): number {
+  if (y + neededMm <= doc.internal.pageSize.getHeight() - TABLE_MARGIN.bottom) return y;
+  doc.addPage();
+  return TABLE_MARGIN.top + 4;
 }
 
 function destinationBodyRows(report: CanonicalFinanceReport): any[] {
@@ -86,7 +102,7 @@ function destinationSummaryRows(report: CanonicalFinanceReport): any[] {
   if (report.destinations.persistedFeeTotal != null) {
     rows.splice(1, 0, [
       {
-        content: '(−) Tarifa/ajuste persistido',
+        content: '(-) Tarifa/ajuste persistido',
         colSpan: 5,
       },
       formatMoneyBr(report.destinations.persistedFeeTotal),
@@ -130,7 +146,7 @@ function drawHeader(
   doc.setFontSize(7.5);
   doc.setTextColor(80);
   for (const line of [...report.meta.filterLines, ...report.meta.dateSemantics]) {
-    doc.text(line, 14, y, { maxWidth: pageWidth - 28 });
+    doc.text(pdfReadableText(line), 14, y, { maxWidth: pageWidth - 28 });
     y += 4;
   }
   return y + 2;
@@ -151,34 +167,19 @@ function kvTable(
     startY: startY + 3,
     head: [['Descrição', 'Valor']],
     body: rows,
-    styles: { fontSize: 9, cellPadding: 2.2, font: 'helvetica' },
+    styles: { fontSize: 9, cellPadding: 1.6, font: 'helvetica' },
     headStyles: HEAD,
     columnStyles: {
       0: { cellWidth: 120 },
       1: { halign: 'right', fontStyle: 'bold' },
     },
-    margin: { left: 14, right: 14 },
+    margin: TABLE_MARGIN,
   });
 }
 
-function pageFooter(doc: JsPdfDoc) {
-  const pageCount = doc.getNumberOfPages();
-  for (let i = 1; i <= pageCount; i++) {
-    doc.setPage(i);
-    const w = doc.internal.pageSize.getWidth();
-    const h = doc.internal.pageSize.getHeight();
-    doc.setDrawColor(200);
-    doc.line(14, h - 12, w - 14, h - 12);
-    doc.setFontSize(7);
-    doc.setTextColor(120);
-    doc.text('SV LOTES — Relatório financeiro', 14, h - 7);
-    doc.text(`Página ${i}`, w - 14, h - 7, { align: 'right' });
-  }
-}
-
 async function withFooter(doc: JsPdfDoc, companyName: string, kind: string) {
-  pageFooter(doc);
-  await addProfessionalFooterAndSignature(doc, companyName, kind);
+  const contentEndY = (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY || 40;
+  await addProfessionalFooterAndSignature(doc, companyName, kind, undefined, { contentEndY });
 }
 
 export async function buildFinanceResumidoPdf(
@@ -196,20 +197,20 @@ export async function buildFinanceResumidoPdf(
   kvTable(doc, autoTable, y, 'MOVIMENTAÇÃO DE CAIXA', [
     ['Saldo inicial (caixa anterior ao período)', formatMoneyBr(report.cash.openingBalance)],
     ['(+) Entradas no período', formatMoneyBr(report.cash.inflows)],
-    ['(−) Saídas no período', formatMoneyBr(report.cash.outflows)],
+    ['(-) Saídas no período', formatMoneyBr(report.cash.outflows)],
     ['(=) Saldo final', formatMoneyBr(report.cash.closingBalance)],
   ]);
-  y = lastTableY(doc, y);
+  y = sectionStartY(doc, lastTableY(doc, y));
 
   kvTable(doc, autoTable, y, 'CARTEIRA DE PARCELAS', [
-    ['Recebido no período (paid_at)', formatMoneyBr(report.wallet.receivedInPeriod)],
+    ['Recebido no período', formatMoneyBr(report.wallet.receivedInPeriod)],
     ['A receber (vencimento no período)', formatMoneyBr(report.wallet.toReceive)],
     ['Vencido (vencimento no período)', formatMoneyBr(report.wallet.overdue)],
     ['Parcelas pagas', String(report.wallet.qtyPaid)],
     ['Parcelas pendentes', String(report.wallet.qtyPending)],
     ['Parcelas vencidas', String(report.wallet.qtyOverdue)],
   ]);
-  y = lastTableY(doc, y);
+  y = sectionStartY(doc, lastTableY(doc, y));
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
@@ -227,16 +228,16 @@ export async function buildFinanceResumidoPdf(
             formatMoneyBr(row.overdue),
           ])
         : [['Nenhum empreendimento com movimento no filtro', '—', '—', '—']],
-    styles: { fontSize: 8.5, cellPadding: 2 },
+    styles: { fontSize: 8.5, cellPadding: 1.6 },
     headStyles: HEAD,
     columnStyles: {
       1: { halign: 'right' },
       2: { halign: 'right' },
       3: { halign: 'right' },
     },
-    margin: { left: 14, right: 14 },
+    margin: TABLE_MARGIN,
   });
-  y = lastTableY(doc, y);
+  y = sectionStartY(doc, lastTableY(doc, y));
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
@@ -246,12 +247,12 @@ export async function buildFinanceResumidoPdf(
     startY: y + 3,
     head: [['Beneficiário / Destino', 'Instituição', 'Banco/Agência/Conta', '%', 'Bruto previsto', 'Situação']],
     body: [...destinationBodyRows(report), ...destinationSummaryRows(report)],
-    styles: { fontSize: 8, cellPadding: 2 },
+    styles: { fontSize: 8, cellPadding: 1.6 },
     headStyles: { fillColor: TEAL, textColor: 255, fontStyle: 'bold' },
     columnStyles: { 4: { halign: 'right' } },
-    margin: { left: 14, right: 14 },
+    margin: TABLE_MARGIN,
   });
-  y = lastTableY(doc, y);
+  y = sectionStartY(doc, lastTableY(doc, y));
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
@@ -266,10 +267,10 @@ export async function buildFinanceResumidoPdf(
         : [['Sem saídas no período', '—']]),
       ['TOTAL SAÍDAS', formatMoneyBr(report.cash.outflows)],
     ],
-    styles: { fontSize: 8.5, cellPadding: 2 },
+    styles: { fontSize: 8.5, cellPadding: 1.6 },
     headStyles: HEAD,
     columnStyles: { 1: { halign: 'right', fontStyle: 'bold' } },
-    margin: { left: 14, right: 14 },
+    margin: TABLE_MARGIN,
   });
 
   await withFooter(doc, report.meta.companyName, 'Relatório Financeiro Resumido');
@@ -436,7 +437,7 @@ function drawCompletoWalletMovements(
       body: [['—', 'Sem parcelas no filtro', '—', '—', '—', '—', '—', '—', '—', '—', '—', '—', '—']],
       styles: { fontSize: 8, cellPadding: 1.4, overflow: 'linebreak', valign: 'middle' },
       headStyles: HEAD,
-      margin: { left: 14, right: 14 },
+      margin: TABLE_MARGIN,
     });
     return lastTableY(doc, y);
   }
@@ -464,21 +465,21 @@ function drawCompletoWalletMovements(
       styles: { fontSize: 8, cellPadding: 1.4, overflow: 'linebreak', valign: 'middle' },
       headStyles: HEAD,
       columnStyles: {
-        0: { cellWidth: 22 },
-        1: { cellWidth: 38 },
-        2: { cellWidth: 22 },
-        3: { cellWidth: 32 },
-        4: { cellWidth: 12 },
-        5: { cellWidth: 12 },
-        6: { cellWidth: 18 },
-        7: { cellWidth: 18 },
-        8: { cellWidth: 22 },
+        0: { cellWidth: 25 },
+        1: { cellWidth: 30 },
+        2: { cellWidth: 28 },
+        3: { cellWidth: 26 },
+        4: { cellWidth: 10, halign: 'center' },
+        5: { cellWidth: 10, halign: 'center' },
+        6: { cellWidth: 22 },
+        7: { cellWidth: 20 },
+        8: { cellWidth: 18 },
         9: { cellWidth: 22, halign: 'right' },
         10: { cellWidth: 22, halign: 'right' },
         11: { cellWidth: 16 },
-        12: { cellWidth: 13 },
+        12: { cellWidth: 20, fontSize: 7 },
       },
-      margin: { left: 14, right: 14 },
+      margin: TABLE_MARGIN,
     });
     y =
       ((doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY || y) + 4;
@@ -508,7 +509,7 @@ function drawCompletoWalletMovements(
           7: { cellWidth: 18, halign: 'center' },
           8: { cellWidth: 41, halign: 'left' },
         },
-        margin: { left: 16, right: 14 },
+        margin: SPLIT_TABLE_MARGIN,
       });
       y =
         ((doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY || y) + 4;
@@ -518,7 +519,7 @@ function drawCompletoWalletMovements(
         body: [[`Destino: ${movement.destinationFallbackLabel}`]],
         theme: 'plain',
         styles: { fontSize: 8, textColor: [70, 70, 70], cellPadding: 1.2 },
-        margin: { left: 16, right: 14 },
+        margin: SPLIT_TABLE_MARGIN,
       });
       y =
         ((doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY || y) + 4;
@@ -543,40 +544,44 @@ export async function buildFinanceCompletoPdf(
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(11);
   doc.setTextColor(NAVY[0], NAVY[1], NAVY[2]);
-  doc.text('RESUMO DO PERÍODO — universos separados', 14, y);
+  doc.text('RESUMO DO PERÍODO', 14, y);
   y += 5;
 
   autoTable(doc, {
     startY: y,
-    head: [['Universo', 'Indicador', 'Valor', 'Base de data']],
+    head: [['Grupo', 'Indicador', 'Valor', 'Critério']],
     body: [
-      ['CAIXA', 'Saldo inicial', formatMoneyBr(report.cash.openingBalance), 'Movimentações anteriores a movement_date'],
-      ['CAIXA', 'Entradas', formatMoneyBr(report.cash.inflows), 'movement_date no período'],
-      ['CAIXA', 'Saídas', formatMoneyBr(report.cash.outflows), 'movement_date no período'],
-      ['CAIXA', 'Saldo final', formatMoneyBr(report.cash.closingBalance), 'Saldo inicial + entradas − saídas'],
-      ['CARTEIRA', 'Recebido no período', formatMoneyBr(report.wallet.receivedInPeriod), 'paid_at'],
-      ['CARTEIRA', 'A receber', formatMoneyBr(report.wallet.toReceive), 'due_date'],
-      ['CARTEIRA', 'Vencido', formatMoneyBr(report.wallet.overdue), 'due_date'],
-      ['CARTEIRA', 'Parcelas pagas / pendentes / vencidas', `${report.wallet.qtyPaid} / ${report.wallet.qtyPending} / ${report.wallet.qtyOverdue}`, 'paid_at / due_date'],
+      ['CAIXA', 'Saldo inicial', formatMoneyBr(report.cash.openingBalance), 'Movimentações anteriores ao período'],
+      ['CAIXA', 'Entradas', formatMoneyBr(report.cash.inflows), 'Data da movimentação no período'],
+      ['CAIXA', 'Saídas', formatMoneyBr(report.cash.outflows), 'Data da movimentação no período'],
+      ['CAIXA', 'Saldo final', formatMoneyBr(report.cash.closingBalance), 'Saldo inicial + entradas - saídas'],
+      ['CARTEIRA', 'Recebido no período', formatMoneyBr(report.wallet.receivedInPeriod), 'Data de pagamento'],
+      ['CARTEIRA', 'A receber', formatMoneyBr(report.wallet.toReceive), 'Data de vencimento'],
+      ['CARTEIRA', 'Vencido', formatMoneyBr(report.wallet.overdue), 'Data de vencimento'],
+      ['CARTEIRA', 'Parcelas pagas / pendentes / vencidas', `${report.wallet.qtyPaid} / ${report.wallet.qtyPending} / ${report.wallet.qtyOverdue}`, 'Pagamento / vencimento'],
       ['DISTRIBUIÇÃO', 'Bruto previsto', formatMoneyBr(report.destinations.grossPredictedTotal), 'Não somar à receita'],
-      ['DISTRIBUIÇÃO', 'Líquido confirmado', formatMoneyBr(report.destinations.netConfirmedTotal), 'Somente pernas SETTLED'],
+      ['DISTRIBUIÇÃO', 'Líquido confirmado', formatMoneyBr(report.destinations.netConfirmedTotal), 'Somente repasses liquidados'],
     ],
     styles: { fontSize: 8, cellPadding: 1.8 },
     headStyles: HEAD,
-    margin: { left: 14, right: 14 },
+    columnStyles: { 2: { halign: 'right', fontStyle: 'bold' } },
+    margin: TABLE_MARGIN,
   });
   y = lastTableY(doc, y) + 4;
+  const firstMovement = report.wallet.movements[0];
+  y = sectionStartY(doc, y, 3 + (firstMovement ? estimateCompletoWalletGroupHeightMm(firstMovement) : WALLET_PARCEL_ROW_MM));
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
   doc.setTextColor(NAVY[0], NAVY[1], NAVY[2]);
-  doc.text('MOVIMENTAÇÕES DA CARTEIRA — 1 linha = 1 parcela', 14, y);
+  doc.text('MOVIMENTAÇÕES DA CARTEIRA', 14, y);
   y = drawCompletoWalletMovements(doc, autoTable, report, y + 3);
+  y = sectionStartY(doc, y + 4) - 4;
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
   doc.setTextColor(NAVY[0], NAVY[1], NAVY[2]);
-  doc.text('MOVIMENTAÇÕES DE CAIXA — somente data (movement_date)', 14, y + 4);
+  doc.text('MOVIMENTAÇÕES DE CAIXA', 14, y + 4);
   autoTable(doc, {
     startY: y + 7,
     head: [['Data', 'Tipo', 'Categoria', 'Empreendimento', 'Descrição', 'Conta', 'Valor', 'Status']],
@@ -596,7 +601,7 @@ export async function buildFinanceCompletoPdf(
     styles: { fontSize: 8, cellPadding: 1.6 },
     headStyles: HEAD,
     columnStyles: { 6: { halign: 'right' } },
-    margin: { left: 14, right: 14 },
+    margin: TABLE_MARGIN,
   });
 
   await withFooter(doc, report.meta.companyName, 'Relatório Financeiro Completo');

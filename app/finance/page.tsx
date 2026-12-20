@@ -1676,6 +1676,7 @@ export default function FinancePage() {
       companyName,
       'Recibo/Carnê',
       p?.id ? { referenceType: 'finance_receipt', referenceId: String(p.id) } : undefined,
+      { contentEndY: recY + 60 },
     );
 
     const { saveRegisteredPdf } = await import('@/lib/documentValidation/client');
@@ -2440,11 +2441,16 @@ export default function FinancePage() {
                   startY: yOffset + 6,
                   head: [['Data', 'Projeto/Loteamento', 'Tipo', 'Categoria', 'Cliente', 'Corretor', 'Contrato', 'Quadra', 'Lote', 'Descrição', 'Valor', 'Status']],
                   body: tableBody,
-                  styles: { fontSize: 8, overflow: 'linebreak', cellWidth: 'wrap' },
+                  styles: { fontSize: 8, overflow: 'linebreak', cellWidth: 'auto' },
+                  margin: { top: 14, left: 14, right: 14, bottom: 18 },
                   columnStyles: {
+                      0: { cellWidth: 'wrap' }, // Data
+                      6: { cellWidth: 'wrap' }, // Contrato
                       9: { cellWidth: 35 }, // Descrição
                       4: { cellWidth: 25 }, // Cliente
-                      1: { cellWidth: 20 }  // Projeto
+                      1: { cellWidth: 20 }, // Projeto
+                      10: { cellWidth: 'wrap', halign: 'right' }, // Valor
+                      11: { cellWidth: 'wrap' } // Status
                   },
                   headStyles: { fillColor: [41, 128, 185], textColor: 255 },
                   didParseCell: function(dataObj) {
@@ -2463,7 +2469,9 @@ export default function FinancePage() {
               });
               
               const { addProfessionalFooterAndSignature } = await import('@/lib/pdfUtils');
-              await addProfessionalFooterAndSignature(doc, companyName, 'Fluxo de Caixa');
+              await addProfessionalFooterAndSignature(doc, companyName, 'Fluxo de Caixa', undefined, {
+                  contentEndY: (doc as any).lastAutoTable?.finalY ?? yOffset + 6,
+              });
 
               const { saveRegisteredPdf } = await import('@/lib/documentValidation/client');
               await saveRegisteredPdf(doc, `fluxo_caixa_${prFilterProject}_${new Date().getTime()}.pdf`);
