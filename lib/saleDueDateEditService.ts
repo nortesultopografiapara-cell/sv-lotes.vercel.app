@@ -11,6 +11,7 @@ import {
   classifyDueDateOnlyEdit,
   DUE_DATE_EDIT_INCONCLUSIVE_BLOCKED_MESSAGE,
   DUE_DATE_EDIT_NOT_DUE_ONLY_MESSAGE,
+  lotScheduleShiftBlockReason,
   planDueDateOnlyUpdates,
   probeDueDateEditBankAndFinanceState,
   withEffectiveSaleDueDates,
@@ -145,6 +146,35 @@ export async function applySaleDueDateEdit(
         ? 409
         : 400,
     );
+  }
+
+  if (classification.lotDueChanged) {
+    let balloonCount = 0;
+    const balloons = await admin
+      .from('sale_balloon_installments')
+      .select('id', { count: 'exact', head: true })
+      .eq('sale_id', saleId);
+    if (balloons.error) {
+      if (!/does not exist|schema cache|Could not find the table/i.test(balloons.error.message)) {
+        throw new SaleDueDateEditError(
+          DUE_DATE_EDIT_INCONCLUSIVE_BLOCKED_MESSAGE,
+          'BALLOONS_INCONCLUSIVE',
+          409,
+        );
+      }
+    } else {
+      balloonCount = Number(balloons.count || 0);
+    }
+    const shiftBlock = lotScheduleShiftBlockReason({
+      receipts: (receiptRows || []) as DueDateReceiptRef[],
+      separate: isSeparateSale(saleBefore),
+      useBalloonInstallments:
+        (saleBefore as { use_balloon_installments?: boolean | null }).use_balloon_installments === true,
+      balloonCount,
+    });
+    if (shiftBlock) {
+      throw new SaleDueDateEditError(shiftBlock, 'LOT_SHIFT_BLOCKED', 409);
+    }
   }
 
   const plan = planDueDateOnlyUpdates({

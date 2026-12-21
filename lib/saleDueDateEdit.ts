@@ -44,6 +44,47 @@ export const DUE_DATE_EDIT_WITH_CADASTRAL_MESSAGE =
 export const DUE_DATE_EDIT_PAID_ENTRY_MESSAGE =
   'A entrada já foi paga. O vencimento dela permanece como registrado. Nenhuma data foi alterada.';
 
+export const DUE_DATE_EDIT_BALLOON_BLOCKED_MESSAGE =
+  'Não é possível alterar o vencimento das parcelas do lote: esta venda tem parcelas balão, cujas datas não são reprogramadas por este fluxo. Nenhuma data foi alterada.';
+
+export const DUE_DATE_EDIT_IRREGULAR_BLOCKED_MESSAGE =
+  'Não é possível alterar o vencimento das parcelas do lote: o cronograma atual não é mensal e regular, e este fluxo o reescreveria como mensal. Nenhuma data foi alterada.';
+
+/**
+ * Mover a 1ª parcela do lote reescreve todas como série mensal.
+ * Bloqueia quando isso perderia informação (balões ou cronograma irregular).
+ */
+export function lotScheduleShiftBlockReason(input: {
+  receipts: DueDateReceiptRef[];
+  separate: boolean;
+  useBalloonInstallments: boolean;
+  balloonCount: number;
+}): string | null {
+  if (input.useBalloonInstallments || input.balloonCount > 0) {
+    return DUE_DATE_EDIT_BALLOON_BLOCKED_MESSAGE;
+  }
+  const lotRows = input.receipts
+    .filter((row) => !/cancel/i.test(String(row.status || '')))
+    .filter((row) =>
+      input.separate
+        ? isLotScheduleReceipt(row) && Number(row.installment_number) >= 1
+        : Number(row.installment_number) >= 1,
+    )
+    .sort((a, b) => Number(a.installment_number) - Number(b.installment_number));
+  if (lotRows.length < 2) return null;
+  const first = day(lotRows[0]!.due_date);
+  const base = Number(lotRows[0]!.installment_number);
+  if (!first) return DUE_DATE_EDIT_INCONCLUSIVE_BLOCKED_MESSAGE;
+  for (const row of lotRows) {
+    const offset = Number(row.installment_number) - base;
+    if (!Number.isInteger(offset) || offset < 0) return DUE_DATE_EDIT_INCONCLUSIVE_BLOCKED_MESSAGE;
+    if (day(row.due_date) !== addMonthsKeepingEndOfMonth(first, offset)) {
+      return DUE_DATE_EDIT_IRREGULAR_BLOCKED_MESSAGE;
+    }
+  }
+  return null;
+}
+
 export const DUE_DATE_EDIT_NOT_DUE_ONLY_MESSAGE =
   'Este caminho aceita apenas alteração de vencimentos. Valores, quantidade de parcelas e modalidade financeira permanecem bloqueados aqui.';
 
