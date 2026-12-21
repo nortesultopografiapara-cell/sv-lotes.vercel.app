@@ -126,9 +126,10 @@ export async function GET(
             artifact.bytes,
             download ? 'attachment' : 'inline',
             artifact.contractNumber,
-            deployHeaders('artifact_ok', {
+            deployHeaders(artifact.source === 'archived_signed' ? 'archived_signed' : 'artifact_ok', {
               'X-SV-Signed-Count': String(resolved.signedCount),
               'X-SV-Signature-Source': resolved.signatureSource,
+              ...(artifact.sha256 ? { 'X-SV-Pdf-Sha256': artifact.sha256 } : {}),
             }),
           );
         }
@@ -183,8 +184,9 @@ export async function GET(
         artifact.bytes,
         download ? 'attachment' : 'inline',
         artifact.contractNumber,
-        deployHeaders('pdf_signed_url_fallback', {
+        deployHeaders(artifact.source === 'archived_signed' ? 'archived_signed' : 'pdf_signed_url_fallback', {
           'X-SV-Signed-Count': String(resolved.signedCount),
+          ...(artifact.sha256 ? { 'X-SV-Pdf-Sha256': artifact.sha256 } : {}),
         }),
       );
     }

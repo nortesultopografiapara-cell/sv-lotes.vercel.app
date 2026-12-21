@@ -184,4 +184,13 @@ export type ContractRevisionComparison = {
   /** Todas as diferenças estão em datas de vencimento. */
   onlyDueDatesChanged: boolean;
   samples: Array<{ before: string; after: string }>;
+  /**
+   * ENGINE: o motor atual reproduziu o contrato assinado, só com as novas datas.
+   * FROZEN_SOURCE: cadastro ou modelo mudaram após a assinatura; a nova versão é o
+   * conteúdo do contrato assinado com somente os trechos de vencimento trocados.
+   */
+  basis?: 'ENGINE' | 'FROZEN_SOURCE';
+  replacedSegments?: number;
+  /** Diferenças do cadastro atual que NÃO foram incorporadas (amostras). */
+  notIncorporated?: Array<{ before: string; after: string }>;
 };

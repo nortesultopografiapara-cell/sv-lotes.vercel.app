@@ -20,16 +20,19 @@ import {
   resolveSignedPdfDocumentContractId,
 } from '@/lib/saleContractSignedParties';
 import { shouldBlockUnsignedFallbackAfterElectronicSign } from '@/lib/saleContractSignatureRenderMode';
+import { loadArchivedSignedContractPdf } from '@/lib/saleContractRevision/archive';
 
 export type SignedSaleContractArtifactSource =
   | 'regenerated_signed'
-  | 'pdf_signed_url';
+  | 'pdf_signed_url'
+  | 'archived_signed';
 
 export type SignedSaleContractArtifact = {
   bytes: Uint8Array;
   source: SignedSaleContractArtifactSource;
   contractNumber: string;
   contractId: string;
+  sha256?: string;
 };
 
 /** Meta síncrona — UI Portal/admin: há artefato final (URL ou processo SIGNED). */
@@ -92,6 +95,17 @@ export async function loadSignedSaleContractArtifact(
   if (!row) return null;
 
   const contractNumber = String(row.contract_number || id).trim();
+  const archived = await loadArchivedSignedContractPdf(supabaseAdmin, { ...row, id });
+  if (archived) {
+    return {
+      bytes: archived.bytes,
+      source: 'archived_signed',
+      contractNumber,
+      contractId: id,
+      sha256: archived.sha256,
+    };
+  }
+
   const resolved = await getContractSignedParties(supabaseAdmin, id, {
     saleId: String(row.sale_id || '').trim() || null,
     regeneratedFrom: String(row.regenerated_from || '').trim() || null,

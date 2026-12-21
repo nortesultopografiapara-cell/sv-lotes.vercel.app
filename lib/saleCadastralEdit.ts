@@ -5,7 +5,7 @@
 
 import { parseCurrencyBRLNumber } from '@/lib/currencyBrl';
 import { onlyDigits } from '@/lib/inputMasks';
-import { SALE_SPOUSE_DB_FIELDS } from '@/lib/saleSpouseFields';
+import { resolveSaleSpouseContext, SALE_SPOUSE_DB_FIELDS } from '@/lib/saleSpouseFields';
 
 export const SALE_CADASTRAL_EDIT_CPF_LOCKED_MESSAGE =
   'Não é possível alterar o CPF/CNPJ deste cliente enquanto houver pagamentos ou cobranças bancárias vinculadas à venda.';
@@ -311,7 +311,7 @@ export function hasSaleCadastralFormChanges(input: {
     || normText(customer.trade_name) !== normText(form.trade_name);
 
   const spouseChanged =
-    Boolean(sale.has_spouse) !== Boolean(form.has_spouse)
+    resolveSaleSpouseContext(sale).hasSpouse !== Boolean(form.has_spouse)
     || SALE_SPOUSE_DB_FIELDS.some((field) => {
       const before = sale[field];
       const next = form[field as keyof SaleCadastralFormLike];
@@ -328,6 +328,76 @@ export function hasSaleCadastralFormChanges(input: {
     });
 
   return customerChanged || spouseChanged;
+}
+
+type CadastralFieldSpec = {
+  key: keyof SaleCadastralFormLike;
+  same: (a: unknown, b: unknown) => boolean;
+  persisted: (customer: Record<string, unknown>, sale: Record<string, unknown>) => unknown;
+};
+
+const sameText = (a: unknown, b: unknown) => normText(a) === normText(b);
+const sameDigits = (a: unknown, b: unknown) => onlyDigits(String(a ?? '')) === onlyDigits(String(b ?? ''));
+const sameEmail = (a: unknown, b: unknown) => normEmail(a) === normEmail(b);
+const customerValue = (...keys: string[]) => (customer: Record<string, unknown>) => {
+  for (const key of keys) {
+    const value = customer[key];
+    if (value != null && String(value).trim() !== '') return value;
+  }
+  return '';
+};
+
+const CADASTRAL_FIELD_SPECS: CadastralFieldSpec[] = [
+  { key: 'name', same: sameText, persisted: customerValue('name') },
+  { key: 'phone', same: sameDigits, persisted: customerValue('phone') },
+  { key: 'email', same: sameEmail, persisted: customerValue('email') },
+  { key: 'rg', same: sameText, persisted: customerValue('rg') },
+  { key: 'rg_issuer', same: sameText, persisted: customerValue('rg_issuer') },
+  { key: 'rg_issuer_state', same: sameText, persisted: customerValue('rg_issuer_state') },
+  { key: 'profession', same: sameText, persisted: customerValue('profession') },
+  { key: 'nationality', same: sameText, persisted: customerValue('nationality', 'nacionalidade') },
+  { key: 'civil_state', same: sameText, persisted: customerValue('marital_status', 'civil_state') },
+  { key: 'marital_status', same: sameText, persisted: customerValue('marital_status', 'civil_state') },
+  { key: 'address', same: sameText, persisted: customerValue('address') },
+  { key: 'neighborhood', same: sameText, persisted: customerValue('neighborhood') },
+  { key: 'city', same: sameText, persisted: customerValue('city') },
+  { key: 'state_uf', same: sameText, persisted: customerValue('state', 'state_uf') },
+  { key: 'zip_code', same: sameDigits, persisted: customerValue('zip_code', 'cep') },
+  { key: 'address_complement', same: sameText, persisted: customerValue('address_complement') },
+  { key: 'trade_name', same: sameText, persisted: customerValue('trade_name') },
+  ...SALE_SPOUSE_DB_FIELDS.map((field): CadastralFieldSpec => ({
+    key: field as keyof SaleCadastralFormLike,
+    same: field === 'sale_spouse_cpf' || field === 'sale_spouse_phone'
+      ? sameDigits
+      : field === 'sale_spouse_email'
+        ? sameEmail
+        : sameText,
+    persisted: (_customer, sale) => sale[field] ?? '',
+  })),
+];
+
+/**
+ * O formulário de edição preenche campos vazios do cadastro com sugestões
+ * (ex.: UF emissor = UF do endereço). Campo que o usuário não alterou em
+ * relação ao formulário carregado volta ao valor gravado: não conta como
+ * alteração cadastral nem é gravado. Campos alterados seguem para as
+ * verificações normais.
+ */
+export function cadastralFormWithUntouchedFieldsAsPersisted<T extends SaleCadastralFormLike>(input: {
+  form: T;
+  baselineForm: Partial<SaleCadastralFormLike> | null | undefined;
+  customerBefore: Record<string, unknown>;
+  saleBefore: Record<string, unknown>;
+}): T {
+  const baseline = input.baselineForm;
+  if (!baseline) return input.form;
+  const next: Record<string, unknown> = { ...input.form };
+  for (const spec of CADASTRAL_FIELD_SPECS) {
+    if (!(spec.key in input.form) || !(spec.key in baseline)) continue;
+    if (!spec.same(input.form[spec.key], baseline[spec.key])) continue;
+    next[spec.key] = spec.persisted(input.customerBefore, input.saleBefore);
+  }
+  return next as T;
 }
 
 export function classifySaleCadastralEdit(input: {

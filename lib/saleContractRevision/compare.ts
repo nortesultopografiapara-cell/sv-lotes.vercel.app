@@ -159,9 +159,9 @@ const DATE_TOKEN = new RegExp(
   'gi',
 );
 
-type DateSide = { forms: Set<string>; days: Set<string> };
+export type DateSide = { forms: Set<string>; days: Set<string> };
 
-function buildSide(dates: string[]): DateSide {
+export function buildSide(dates: string[]): DateSide {
   const forms = new Set<string>();
   const days = new Set<string>();
   for (const iso of dates) {
@@ -175,7 +175,7 @@ function buildSide(dates: string[]): DateSide {
  * Mascara datas de vencimento do plano. Datas fora do plano (entrada, data da
  * venda, etc.) ficam literais e precisam ser idênticas nos dois lados.
  */
-function maskAllowedDates(line: string, side: DateSide): string {
+export function maskAllowedDates(line: string, side: DateSide): string {
   return line.replace(DATE_TOKEN, (token) => {
     const lower = token.toLowerCase();
     const dayMatch = /^dias? (\d{1,2})$/.exec(lower);

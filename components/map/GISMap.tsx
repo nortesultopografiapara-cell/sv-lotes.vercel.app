@@ -132,7 +132,11 @@ import {
   updateSaleFromEdit,
   type SaleEditLoadedContext,
 } from "@/lib/saleEdit";
-import { classifySaleCadastralEdit, hasSaleCadastralFormChanges } from "@/lib/saleCadastralEdit";
+import {
+  cadastralFormWithUntouchedFieldsAsPersisted,
+  classifySaleCadastralEdit,
+  hasSaleCadastralFormChanges,
+} from "@/lib/saleCadastralEdit";
 import {
   classifyDueDateOnlyEdit,
   DUE_DATE_EDIT_CROSS_SCHEDULE_CONFIRM_MESSAGE,
@@ -6410,13 +6414,20 @@ export default function GISMap({
           separateSignalWriteEnabled={separateSignalServer.writeEnabled}
           onClose={() => setCustomerForm(null)}
           onCustomerValidationFailed={setCustomerContractValidation}
-          onConfirm={async (data) => {
+          onConfirm={async (submittedData) => {
+            let data = submittedData;
             if (customerForm.mode === "edit" && customerForm.editContext) {
               const ctx = customerForm.editContext;
               if (!user.tenant_id) {
                 alert("Empresa não identificada.");
                 return;
               }
+              data = cadastralFormWithUntouchedFieldsAsPersisted({
+                form: submittedData,
+                baselineForm: ctx.form,
+                customerBefore: ctx.customerBefore,
+                saleBefore: ctx.saleBefore,
+              });
               try {
                 const cadastral = classifySaleCadastralEdit({
                   saleBefore: ctx.saleBefore,

@@ -29,6 +29,11 @@ import {
   toPartyStatusSnapshots,
 } from '@/lib/saleContractSignaturePartyStatus';
 import { compareRevisionContractHtml } from '@/lib/saleContractRevision/compare';
+import { archiveSignedContractPdf } from '@/lib/saleContractRevision/archive';
+import {
+  deriveFrozenRevisionHtml,
+  FROZEN_REVISION_FAILURE_MESSAGES,
+} from '@/lib/saleContractRevision/frozen';
 import {
   assessContractRevisionEligibility,
   buildContractRevisionPlan,
@@ -101,6 +106,11 @@ export type ContractRevisionRow = {
   cancelled_at: string | null;
   cancel_reason: string | null;
   created_at: string;
+  source_signed_pdf_path?: string | null;
+  source_signed_pdf_sha256?: string | null;
+  source_signed_pdf_size?: number | null;
+  source_signed_pdf_origin?: string | null;
+  source_signed_pdf_archived_at?: string | null;
 };
 
 type RevisionContext = {
@@ -586,18 +596,36 @@ export async function generateContractRevisionVersion(
   });
   if (!viability.ok) assertGeneratedContractViable(viability);
 
-  const comparison = compareRevisionContractHtml({
+  const engineComparison = compareRevisionContractHtml({
     sourceHtml,
     candidateHtml: built.html,
     plan: row.plan,
   });
-  if (!comparison.onlyDueDatesChanged) {
-    throw new ContractRevisionError(
-      'A nova versão gerada pelo modelo atual difere do contrato assinado em pontos além das datas de vencimento (modelo, cláusulas, partes ou dados cadastrais mudaram desde a assinatura). Por segurança, nada foi gravado e o contrato assinado continua vigente.',
-      'CONTENT_DIVERGENCE',
-      409,
-      { samples: comparison.samples },
-    );
+  let html = built.html;
+  let comparison: ContractRevisionComparison = { ...engineComparison, basis: 'ENGINE' };
+  if (!engineComparison.onlyDueDatesChanged) {
+    const engineOld = await buildFreshSaleContractHtml(admin, source, input.session);
+    const frozen = deriveFrozenRevisionHtml({
+      sourceHtml,
+      engineOldHtml: engineOld.html,
+      engineNewHtml: built.html,
+      plan: row.plan,
+    });
+    if (!frozen.ok) {
+      throw new ContractRevisionError(
+        `O cadastro ou o modelo mudaram desde a assinatura e não foi possível localizar com segurança, no contrato assinado, somente os trechos de vencimento (${FROZEN_REVISION_FAILURE_MESSAGES[frozen.reason]}). Nada foi gravado e o contrato assinado continua vigente. Para seguir, cancele esta alteração e trate a mudança contratual com a assessoria jurídica (nova venda, aditivo próprio ou regeneração completa com coleta de novas assinaturas).`,
+        'CONTENT_DIVERGENCE',
+        409,
+        { samples: engineComparison.samples, frozenFailure: frozen.reason, detail: frozen.detail },
+      );
+    }
+    html = frozen.html;
+    comparison = {
+      ...frozen.comparison,
+      basis: 'FROZEN_SOURCE',
+      replacedSegments: frozen.replacedSegments,
+      notIncorporated: engineComparison.samples,
+    };
   }
   if (comparison.changedLines === 0) {
     throw new ContractRevisionError(
@@ -607,9 +635,43 @@ export async function generateContractRevisionVersion(
     );
   }
 
+  if (!row.source_signed_pdf_sha256) {
+    let archived: Awaited<ReturnType<typeof archiveSignedContractPdf>>;
+    try {
+      archived = await archiveSignedContractPdf(admin, source);
+    } catch (err) {
+      throw new ContractRevisionError(
+        `O PDF assinado do contrato atual não pôde ser arquivado de forma imutável antes da nova versão. Nada foi gravado e o contrato assinado continua vigente; tente novamente. (${err instanceof Error ? err.message : String(err)})`,
+        'SOURCE_PDF_ARCHIVE_FAILED',
+        409,
+      );
+    }
+    const { error: archiveErr } = await admin
+      .from('sale_contract_revisions')
+      .update({
+        source_signed_pdf_path: archived.path,
+        source_signed_pdf_sha256: archived.sha256,
+        source_signed_pdf_size: archived.size,
+        source_signed_pdf_origin: archived.origin,
+        source_signed_pdf_archived_at: new Date().toISOString(),
+      })
+      .eq('id', row.id)
+      .is('source_signed_pdf_sha256', null);
+    if (archiveErr) {
+      if (isMissingRelationError(archiveErr.message)) {
+        throw new ContractRevisionError(MIGRATION_REQUIRED_MESSAGE, 'MIGRATION_REQUIRED', 503);
+      }
+      throw new ContractRevisionError(
+        'O registro do PDF assinado arquivado falhou. Nada foi gravado e o contrato assinado continua vigente; tente novamente.',
+        'SOURCE_PDF_ARCHIVE_FAILED',
+        500,
+      );
+    }
+  }
+
   const { data, error } = await admin.rpc('register_sale_contract_revision_version', {
     p_revision_id: row.id,
-    p_html: built.html,
+    p_html: html,
     p_source_html_hash: sha256Hex(sourceHtml),
     p_comparison: comparison,
     p_actor_user_id: input.actorUserId,
@@ -914,6 +976,9 @@ export type ContractRevisionSummary = {
   cancelReason: string | null;
   applyErrorCode: string | null;
   applyError: string | null;
+  /** SHA-256 da cópia imutável do PDF assinado do contrato de origem. */
+  sourceSignedPdfSha256: string | null;
+  contentBasis: 'ENGINE' | 'FROZEN_SOURCE' | null;
   signature: { id: string; status: string; signedParties: number; totalParties: number } | null;
   canGenerate: boolean;
   canCancel: boolean;
@@ -957,6 +1022,8 @@ async function summarize(admin: SupabaseClient, row: ContractRevisionRow): Promi
     cancelReason: row.cancel_reason,
     applyErrorCode: row.apply_error_code,
     applyError: row.apply_error,
+    sourceSignedPdfSha256: row.source_signed_pdf_sha256 || null,
+    contentBasis: row.comparison?.basis || null,
     signature,
     canGenerate: row.status === 'PENDING',
     canCancel: isContractRevisionCancellable(row.status) && signature?.status !== 'SIGNED',
@@ -1023,25 +1090,42 @@ export async function getContractRevisionView(
   };
 }
 
+export type ContractRevisionLabel = {
+  role: 'SOURCE' | 'NEW';
+  revisionId: string;
+  status: ContractRevisionStatus;
+  label: string;
+  /** SHA-256 da cópia imutável do PDF assinado (contrato substituído). */
+  signedPdfSha256?: string | null;
+};
+
 /** Rótulos de histórico por contrato da venda (versões de alteração e contratos substituídos). */
 export async function loadContractRevisionLabelsForSale(
   admin: SupabaseClient,
   saleId: string,
-): Promise<Record<string, { role: 'SOURCE' | 'NEW'; revisionId: string; status: ContractRevisionStatus; label: string }>> {
-  const { data, error } = await admin
+): Promise<Record<string, ContractRevisionLabel>> {
+  let { data, error }: { data: Record<string, unknown>[] | null; error: { message: string } | null } = await admin
     .from('sale_contract_revisions')
-    .select('id, status, source_contract_id, new_contract_id, created_at')
+    .select('id, status, source_contract_id, new_contract_id, created_at, source_signed_pdf_sha256')
     .eq('sale_id', saleId)
     .order('created_at', { ascending: true });
+  if (error && isMissingRelationError(error.message)) {
+    ({ data, error } = await admin
+      .from('sale_contract_revisions')
+      .select('id, status, source_contract_id, new_contract_id, created_at')
+      .eq('sale_id', saleId)
+      .order('created_at', { ascending: true }));
+  }
   if (error || !data) return {};
-  const out: Record<string, { role: 'SOURCE' | 'NEW'; revisionId: string; status: ContractRevisionStatus; label: string }> = {};
-  for (const row of data as Array<Pick<ContractRevisionRow, 'id' | 'status' | 'source_contract_id' | 'new_contract_id'>>) {
+  const out: Record<string, ContractRevisionLabel> = {};
+  for (const row of data as unknown as Array<Pick<ContractRevisionRow, 'id' | 'status' | 'source_contract_id' | 'new_contract_id' | 'source_signed_pdf_sha256'>>) {
     if (row.status === 'APPLIED') {
       out[row.source_contract_id] = {
         role: 'SOURCE',
         revisionId: row.id,
         status: row.status,
         label: 'Versão anterior substituída — preservada para consulta',
+        signedPdfSha256: row.source_signed_pdf_sha256 || null,
       };
     } else if (!out[row.source_contract_id] && isContractRevisionInFlight(row.status)) {
       out[row.source_contract_id] = {

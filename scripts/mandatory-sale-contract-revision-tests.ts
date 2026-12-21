@@ -25,6 +25,19 @@ import {
   type ContractRevisionPlan,
 } from '../lib/saleContractRevision/types';
 import { buildSignedSaleContractStoragePath } from '../lib/saleContractStorage';
+import { deriveFrozenRevisionHtml, FROZEN_REVISION_FAILURE_MESSAGES } from '../lib/saleContractRevision/frozen';
+import {
+  archiveSignedContractPdf,
+  buildArchivedSignedPdfPath,
+  loadArchivedSignedContractPdf,
+  sha256Bytes,
+  SignedPdfArchiveError,
+} from '../lib/saleContractRevision/archive';
+import {
+  buildCadastralCustomerPatch,
+  cadastralFormWithUntouchedFieldsAsPersisted,
+  hasSaleCadastralFormChanges,
+} from '../lib/saleCadastralEdit';
 import { addMonthsKeepingEndOfMonth } from '../lib/recantoBrokerageInstallments';
 
 function pass(name: string) {
@@ -332,6 +345,220 @@ function fakeContractHtml(opts: {
   pass('integração: regenerar, assinatura, cobranças, listagem, edição de venda, mapa e tela de contratos');
 }
 
+// ── Nova versão a partir do conteúdo congelado do contrato assinado ─────────
+{
+  const plan = {
+    updates: [
+      { old_due_date: '2027-01-10', new_due_date: '2027-01-15' },
+      { old_due_date: '2027-02-10', new_due_date: '2027-02-15' },
+    ],
+  } as unknown as Pick<ContractRevisionPlan, 'updates'>;
+  const doc = (buyer: string, quadra: string, pay: string) =>
+    `<div class="sv-contract-document"><p class="contract-preamble">COMPRADOR: <strong>${buyer}</strong>, CPF 529.982.247-25.</p>` +
+    `<p>Imóvel: ${quadra}, venda em 05/12/2026.</p>` +
+    `<p class="contract-payment-block">${pay}</p><p>Foro da comarca.</p></div>`;
+  const payOld = 'Saldo em 2 parcelas de R$ 1.000,00, a primeira em 10/01/2027 e a última em 10/02/2027.';
+  const payNew = 'Saldo em 2 parcelas de R$ 1.000,00, a primeira em 15/01/2027 e a última em 15/02/2027.';
+
+  const signed = doc('MARIA ANTIGA', 'Quadra 02, Lote 10', payOld);
+  const ok = deriveFrozenRevisionHtml({
+    sourceHtml: signed,
+    engineOldHtml: doc('MARIA NOVA', 'Quadra 2 Lote 10', payOld),
+    engineNewHtml: doc('MARIA NOVA', 'Quadra 2 Lote 10', payNew),
+    plan,
+  });
+  assert.equal(ok.ok, true);
+  if (ok.ok) {
+    assert.equal(ok.html, doc('MARIA ANTIGA', 'Quadra 02, Lote 10', payNew), 'só o trecho de vencimentos muda');
+    assert.ok(!ok.html.includes('MARIA NOVA'), 'dado cadastral novo não entra');
+    assert.equal(ok.replacedSegments, 1);
+    assert.equal(ok.comparison.onlyDueDatesChanged, true);
+  }
+  pass('congelado: preserva dados assinados e troca só os vencimentos do plano');
+
+  const signedOtherWording = doc('MARIA ANTIGA', 'Quadra 02, Lote 10', payOld.replace('Saldo em', 'Saldo devedor em'));
+  const notFound = deriveFrozenRevisionHtml({
+    sourceHtml: signedOtherWording,
+    engineOldHtml: doc('MARIA NOVA', 'Quadra 2 Lote 10', payOld),
+    engineNewHtml: doc('MARIA NOVA', 'Quadra 2 Lote 10', payNew),
+    plan,
+  });
+  assert.deepEqual(notFound.ok ? null : notFound.reason, 'SEGMENT_NOT_FOUND_IN_SIGNED');
+
+  const nonDate = deriveFrozenRevisionHtml({
+    sourceHtml: signed,
+    engineOldHtml: doc('MARIA NOVA', 'Quadra 2 Lote 10', payOld),
+    engineNewHtml: doc('MARIA NOVA', 'Quadra 2 Lote 10', payNew.replace('R$ 1.000,00', 'R$ 1.100,00')),
+    plan,
+  });
+  assert.deepEqual(nonDate.ok ? null : nonDate.reason, 'ENGINE_NON_DATE_DIFFERENCE');
+
+  const shape = deriveFrozenRevisionHtml({
+    sourceHtml: signed,
+    engineOldHtml: doc('MARIA NOVA', 'Quadra 2 Lote 10', payOld),
+    engineNewHtml: doc('MARIA NOVA', 'Quadra 2 Lote 10', `${payNew}<br>`),
+    plan,
+  });
+  assert.deepEqual(shape.ok ? null : shape.reason, 'ENGINE_SHAPE_CHANGED');
+
+  const none = deriveFrozenRevisionHtml({ sourceHtml: signed, engineOldHtml: signed, engineNewHtml: signed, plan });
+  assert.deepEqual(none.ok ? null : none.reason, 'NO_DUE_DATE_SEGMENT');
+  for (const reason of Object.keys(FROZEN_REVISION_FAILURE_MESSAGES)) {
+    assert.ok(FROZEN_REVISION_FAILURE_MESSAGES[reason as keyof typeof FROZEN_REVISION_FAILURE_MESSAGES].length > 20);
+  }
+  pass('congelado: redação divergente, diferença fora das datas e estrutura alterada mantêm o bloqueio');
+
+  const service = read('lib/saleContractRevision/service.ts');
+  assert.match(service, /deriveFrozenRevisionHtml\(/);
+  assert.match(service, /basis: 'FROZEN_SOURCE'/);
+  assert.match(service, /'CONTENT_DIVERGENCE'/);
+  assert.ok(
+    service.indexOf('archiveSignedContractPdf(admin, source)') < service.indexOf("admin.rpc('register_sale_contract_revision_version'"),
+    'PDF assinado arquivado antes do registro da nova versão',
+  );
+  pass('serviço: comparação de conteúdo mantida; derivação congelada e arquivamento antes do registro');
+}
+
+// ── Cópia imutável do PDF assinado do contrato substituído ─────────────────
+const archiveTestsDone = (async () => {
+  const tenant = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const contractId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const pdf = new Uint8Array(Buffer.from(`%PDF-1.7\n${'assinado '.repeat(40)}\n%%EOF`, 'latin1'));
+  const files = new Map<string, Uint8Array>();
+  const uploads: Array<{ path: string; upsert: unknown }> = [];
+  let revisionRow: Record<string, unknown> | null = null;
+  const fakeAdmin = {
+    storage: {
+      from: () => ({
+        download: async (p: string) => {
+          const b = files.get(p);
+          return b ? { data: new Blob([Buffer.from(b)]), error: null } : { data: null, error: { message: 'not found' } };
+        },
+        upload: async (p: string, body: Buffer, opts: { upsert?: boolean }) => {
+          uploads.push({ path: p, upsert: opts.upsert });
+          if (files.has(p) && !opts.upsert) return { error: { message: 'The resource already exists' } };
+          files.set(p, new Uint8Array(body));
+          return { error: null };
+        },
+      }),
+    },
+    from: () => {
+      const q = {
+        select: () => q,
+        eq: () => q,
+        not: () => q,
+        order: () => q,
+        limit: () => q,
+        maybeSingle: async () => ({ data: revisionRow, error: null }),
+      };
+      return q;
+    },
+  } as unknown as Parameters<typeof archiveSignedContractPdf>[0];
+
+  const contract = { id: contractId, tenant_id: tenant, contract_number: '000000030/2026', version: 1, status: 'assinado' };
+  files.set(buildSignedSaleContractStoragePath(tenant, '000000030/2026', 1), pdf);
+
+  const archived = await archiveSignedContractPdf(fakeAdmin, contract);
+  assert.equal(archived.sha256, sha256Bytes(pdf));
+  assert.equal(archived.path, buildArchivedSignedPdfPath(tenant, contractId, archived.sha256));
+  assert.equal(archived.origin, 'stored_signed_pdf');
+  assert.equal(uploads[0].upsert, false, 'arquivo preservado nunca é sobrescrito');
+  const again = await archiveSignedContractPdf(fakeAdmin, contract);
+  assert.equal(again.sha256, archived.sha256, 'repetição idempotente');
+
+  assert.equal(await loadArchivedSignedContractPdf(fakeAdmin, contract), null, 'contrato vigente segue o fluxo padrão');
+  revisionRow = { source_signed_pdf_path: archived.path, source_signed_pdf_sha256: archived.sha256 };
+  files.set(buildSignedSaleContractStoragePath(tenant, '000000030/2026', 1), new Uint8Array(Buffer.from('%PDF-1.7 remontado')));
+  const served = await loadArchivedSignedContractPdf(fakeAdmin, { ...contract, status: 'superseded' });
+  assert.ok(served && Buffer.from(served.bytes).equals(Buffer.from(pdf)), 'substituído entrega os bytes arquivados');
+
+  files.set(archived.path, new Uint8Array(Buffer.from(`%PDF-1.7\n${'alterado '.repeat(40)}`, 'latin1')));
+  await assert.rejects(
+    () => loadArchivedSignedContractPdf(fakeAdmin, { ...contract, status: 'superseded' }),
+    (err: unknown) => err instanceof SignedPdfArchiveError && err.code === 'ARCHIVE_HASH_MISMATCH',
+  );
+  files.set(buildSignedSaleContractStoragePath(tenant, '000000030/2026', 1), pdf);
+  await assert.rejects(
+    () => archiveSignedContractPdf(fakeAdmin, contract),
+    (err: unknown) => err instanceof SignedPdfArchiveError && err.code === 'ARCHIVE_UPLOAD_FAILED',
+    'cópia divergente no mesmo caminho não é aceita',
+  );
+  pass('arquivo: caminho por SHA-256, sem sobrescrita, entrega conferida e recusa de arquivo adulterado');
+
+  const migration = read('supabase/migrations/20261222130000_sale_contract_revision_source_archive.sql');
+  assert.match(migration, /ADD COLUMN IF NOT EXISTS source_signed_pdf_sha256 text NULL/);
+  assert.match(migration, /é imutável/);
+  assert.match(migration, /OLD\.status = 'PENDING' AND NEW\.status = 'GENERATED' AND NEW\.source_signed_pdf_sha256 IS NULL/);
+  const artifact = read('lib/saleContractSignedArtifact.ts');
+  assert.match(artifact, /loadArchivedSignedContractPdf\(/);
+  assert.match(artifact, /source: 'archived_signed'/);
+  assert.match(read('app/api/contracts/[id]/pdf/route.ts'), /'X-SV-Pdf-Sha256'/);
+  pass('arquivo: migration aditiva com imutabilidade e entrega do PDF preservado na rota padrão');
+})();
+
+// ── Contrato substituído: somente consulta ─────────────────────────────────
+{
+  const page = read('app/contracts/page.tsx');
+  assert.match(page, /\{!selectedIsSuperseded && \(\s*<ActionBtn\s*onClick=\{handleReenviar\}/);
+  for (const handler of ['handleReenviar', 'handleCancelar', 'openRegenerateModal', 'handleGerarCarne']) {
+    const at = page.indexOf(`const ${handler} = `);
+    assert.ok(at > 0, handler);
+    assert.match(page.slice(at, at + 400), /if \(selectedIsSuperseded\) \{\s*alert\(SUPERSEDED_ACTION_MESSAGE\);\s*return;/, handler);
+  }
+  assert.match(page, /normalizeContractStatus\(selectedContract\.status\) === "superseded"/);
+  for (const kept of ['label="Baixar PDF"', 'label="Imprimir"', 'onClick={handleImprimir}']) {
+    assert.ok(page.includes(kept), `mantém ${kept}`);
+  }
+  assert.match(
+    read('lib/saleContractSignatureService.ts'),
+    /\['cancelado', 'cancelled', 'canceled', 'superseded'\]\.includes\(status\)\) \{\s*throw new SaleContractSignatureError\(\s*'Contrato cancelado ou substituído/,
+    'bloqueio no servidor mantido',
+  );
+  pass('substituído: reenviar, cancelar, regenerar e carnê ocultos; consulta mantida; bloqueio no servidor');
+}
+
+// ── Editar Venda: valor padrão não é alteração cadastral ───────────────────
+{
+  const customerBefore = { name: 'Comprador', cpf_cnpj: '52998224725', rg: '123', rg_issuer: 'SSP', rg_issuer_state: null, state_uf: 'GO', profession: null };
+  const saleBefore = { has_spouse: false };
+  const baselineForm = { name: 'Comprador', rg: '123', rg_issuer: 'SSP', rg_issuer_state: 'GO', state_uf: 'GO', profession: '', has_spouse: false };
+  const untouched = cadastralFormWithUntouchedFieldsAsPersisted({
+    form: { ...baselineForm, first_due_date: '2027-01-15' },
+    baselineForm,
+    customerBefore,
+    saleBefore,
+  });
+  assert.equal(untouched.rg_issuer_state, '', 'UF emissor preenchida por padrão volta ao valor gravado');
+  assert.equal(
+    buildCadastralCustomerPatch({ customerBefore, form: untouched, allowCpfChange: false }).rg_issuer_state,
+    null,
+    'UF emissor padrão não é gravada',
+  );
+  assert.equal(
+    hasSaleCadastralFormChanges({ saleBefore, customerBefore, form: untouched }),
+    false,
+    'só vencimento: sem alteração cadastral',
+  );
+
+  const edited = cadastralFormWithUntouchedFieldsAsPersisted({
+    form: { ...baselineForm, rg_issuer_state: 'SP', profession: 'Professor' },
+    baselineForm,
+    customerBefore,
+    saleBefore,
+  });
+  assert.equal(edited.rg_issuer_state, 'SP');
+  assert.equal(edited.profession, 'Professor');
+  assert.equal(hasSaleCadastralFormChanges({ saleBefore, customerBefore, form: edited }), true, 'alteração real continua detectada');
+  assert.equal(
+    cadastralFormWithUntouchedFieldsAsPersisted({ form: edited, baselineForm: null, customerBefore, saleBefore }),
+    edited,
+  );
+
+  const gis = read('components/map/GISMap.tsx');
+  assert.match(gis, /data = cadastralFormWithUntouchedFieldsAsPersisted\(\{/);
+  pass('Editar Venda: padrões exibidos não viram alteração; edição real continua protegida');
+}
+
 // ── Mundo Novo (arquivos protegidos) ─────────────────────────────────────────
 {
   const protectedFiles = [
@@ -359,4 +586,10 @@ function fakeContractHtml(opts: {
   }
 }
 
-console.log('\nOK — nova versão integral de contrato assinado');
+archiveTestsDone.then(
+  () => console.log('\nOK — nova versão integral de contrato assinado'),
+  (err) => {
+    console.error(err);
+    process.exit(1);
+  },
+);

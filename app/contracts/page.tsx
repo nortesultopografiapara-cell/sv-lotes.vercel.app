@@ -647,7 +647,10 @@ export default function ContractsPage() {
   const [receiptsLoadError, setReceiptsLoadError] = useState<string | null>(null);
   const [contractVersions, setContractVersions] = useState<any[]>([]);
   const [contractRevisionLabels, setContractRevisionLabels] = useState<
-    Record<string, { role: "SOURCE" | "NEW"; status: string; label: string }>
+    Record<
+      string,
+      { role: "SOURCE" | "NEW"; status: string; label: string; signedPdfSha256?: string | null }
+    >
   >({});
   const [revisionBannerState, setRevisionBannerState] =
     useState<ContractRevisionBannerState>({ isUneffectiveRevisionVersion: false });
@@ -850,7 +853,10 @@ export default function ContractsPage() {
       try {
         const { ok, data, error } = await fetchJsonWithTimeout<{
           versions?: unknown[];
-          revisionLabels?: Record<string, { role: "SOURCE" | "NEW"; status: string; label: string }>;
+          revisionLabels?: Record<
+            string,
+            { role: "SOURCE" | "NEW"; status: string; label: string; signedPdfSha256?: string | null }
+          >;
         }>(
           `/api/contracts/${selectedContract.id}/versions`,
           { credentials: "include" },
@@ -1042,6 +1048,9 @@ export default function ContractsPage() {
 
   const isSupersededContract = (c: any) =>
     normalizeContractStatus(c?.status) === "superseded";
+  const selectedIsSuperseded = isSupersededContract(selectedContract);
+  const SUPERSEDED_ACTION_MESSAGE =
+    "Este contrato foi substituído por uma nova versão e está preservado somente para consulta. Use a versão vigente para qualquer ação.";
 
   const deepLinkConsumedRef = useRef(false);
   useEffect(() => {
@@ -1208,10 +1217,28 @@ export default function ContractsPage() {
   };
 
   const handleDownloadVersion = async (ver: {
+    id?: string;
     generated_html?: string | null;
     contract_number?: string;
     version?: number;
   }) => {
+    if (ver?.id && contractRevisionLabels[String(ver.id)]?.signedPdfSha256) {
+      const res = await fetchWithTimeout(
+        `/api/contracts/${ver.id}/pdf?download=1`,
+        { credentials: "include" },
+        CONTRACTS_FETCH_TIMEOUT_MS,
+      );
+      if (res.ok) {
+        downloadPdfBlob(
+          await res.blob(),
+          `contrato-assinado_${ver.contract_number || "versao"}_v${ver.version ?? 1}.pdf`,
+        );
+      } else {
+        const payload = await res.json().catch(() => ({}));
+        alert(payload?.error || "Não foi possível baixar o PDF assinado preservado.");
+      }
+      return;
+    }
     if (!ver?.generated_html) {
       alert("Esta versão não possui conteúdo para download.");
       return;
@@ -1780,6 +1807,10 @@ export default function ContractsPage() {
 
   const handleReenviar = () => {
     if (!selectedContract) return;
+    if (selectedIsSuperseded) {
+      alert(SUPERSEDED_ACTION_MESSAGE);
+      return;
+    }
     const phone = selectedContract.customers?.phone || "";
     if (!phone) {
       alert("Cliente não possui telefone cadastrado.");
@@ -1794,6 +1825,10 @@ export default function ContractsPage() {
   const handleCancelar = async () => {
     if (blockOwnerWriteOnClient(user?.role)) return;
     if (!selectedContract) return;
+    if (selectedIsSuperseded) {
+      alert(SUPERSEDED_ACTION_MESSAGE);
+      return;
+    }
     if (selectedIsUneffectiveRevisionVersion) {
       alert(
         "Esta é uma nova versão do contrato ainda não efetivada. Para desistir, use “Cancelar alteração” no aviso acima; a venda e o contrato assinado não são cancelados.",
@@ -1835,6 +1870,10 @@ export default function ContractsPage() {
   const handleGerarCarne = async () => {
     if (blockOwnerWriteOnClient(user?.role)) return;
     if (!selectedContract?.sale_id) return;
+    if (selectedIsSuperseded) {
+      alert(SUPERSEDED_ACTION_MESSAGE);
+      return;
+    }
     try {
       const { data: receipts, error } = await supabase
         .from("finance_receipts")
@@ -2064,6 +2103,10 @@ export default function ContractsPage() {
       alert("Apenas administradores podem regenerar contratos.");
       return;
     }
+    if (selectedIsSuperseded) {
+      alert(SUPERSEDED_ACTION_MESSAGE);
+      return;
+    }
     if (selectedIsUneffectiveRevisionVersion) {
       alert(
         "Esta nova versão já foi gerada a partir do contrato assinado. Para gerar outra, cancele a alteração e refaça a edição de vencimentos.",
@@ -2285,6 +2328,7 @@ export default function ContractsPage() {
 
   const showMobileSignatureAction = useMemo(() => {
     if (!selectedContract) return false;
+    if (normalizeContractStatus(selectedContract.status) === "superseded") return false;
     if (isSaleContractFullySigned(selectedContract)) {
       return false;
     }
@@ -2936,7 +2980,7 @@ export default function ContractsPage() {
                               >
                                 Baixar PDF
                               </button>
-                              {canShowRegenerateContract && (
+                              {canShowRegenerateContract && !selectedIsSuperseded && (
                                 <button
                                   type="button"
                                   onClick={openRegenerateModal}
@@ -3236,15 +3280,17 @@ export default function ContractsPage() {
                             Contrato ativo
                           </span>
                         </button>
-                        <button
-                          onClick={handleGerarCarne}
-                          className="flex flex-col items-center justify-center p-4 rounded-lg border border-[var(--border-color)] bg-[var(--bg-card)] hover:border-warning transition-colors w-32"
-                        >
-                          <Receipt className="w-8 h-8 text-warning mb-2" />
-                          <span className="text-sm font-medium text-[var(--text-primary)]">
-                            Gerar Carnê
-                          </span>
-                        </button>
+                        {!selectedIsSuperseded && (
+                          <button
+                            onClick={handleGerarCarne}
+                            className="flex flex-col items-center justify-center p-4 rounded-lg border border-[var(--border-color)] bg-[var(--bg-card)] hover:border-warning transition-colors w-32"
+                          >
+                            <Receipt className="w-8 h-8 text-warning mb-2" />
+                            <span className="text-sm font-medium text-[var(--text-primary)]">
+                              Gerar Carnê
+                            </span>
+                          </button>
+                        )}
                       </div>
 
                       <LegacyContractDocumentsSection saleId={selectedContract.sale_id} />
@@ -3290,6 +3336,15 @@ export default function ContractsPage() {
                                 {contractRevisionLabels[String(ver.id)] && (
                                   <p className="text-xs text-sky-300/90 mt-0.5">
                                     {contractRevisionLabels[String(ver.id)].label}
+                                  </p>
+                                )}
+                                {contractRevisionLabels[String(ver.id)]?.signedPdfSha256 && (
+                                  <p
+                                    className="text-[10px] text-[var(--text-muted)] mt-0.5 font-mono break-all"
+                                    title="SHA-256 da cópia imutável do PDF assinado"
+                                  >
+                                    PDF assinado arquivado · SHA-256{" "}
+                                    {contractRevisionLabels[String(ver.id)].signedPdfSha256}
                                   </p>
                                 )}
                               </div>
@@ -3433,12 +3488,14 @@ export default function ContractsPage() {
                   label="Imprimir"
                   color="info"
                 />
-                <ActionBtn
-                  onClick={handleReenviar}
-                  icon={<Send />}
-                  label="Reenviar para assinatura"
-                  color="purple"
-                />
+                {!selectedIsSuperseded && (
+                  <ActionBtn
+                    onClick={handleReenviar}
+                    icon={<Send />}
+                    label="Reenviar para assinatura"
+                    color="purple"
+                  />
+                )}
                 <ActionBtn
                   onClick={() => {
                     window.location.assign(CONTRACT_MODELS_CENTRAL_PATH);
@@ -3447,7 +3504,7 @@ export default function ContractsPage() {
                   label="Modelos de Contrato"
                   color="warning"
                 />
-                {canShowRegenerateContract && (
+                {canShowRegenerateContract && !selectedIsSuperseded && (
                   <ActionBtn
                     onClick={openRegenerateModal}
                     icon={
@@ -3460,18 +3517,22 @@ export default function ContractsPage() {
                     disabled={regeneratingContract}
                   />
                 )}
-                <ActionBtn
-                  onClick={handleCancelar}
-                  icon={<X />}
-                  label="Cancelar"
-                  color="danger"
-                />
-                <ActionBtn
-                  onClick={handleGerarCarne}
-                  icon={<Receipt />}
-                  label="Gerar Carnê"
-                  color="warning"
-                />
+                {!selectedIsSuperseded && (
+                  <>
+                    <ActionBtn
+                      onClick={handleCancelar}
+                      icon={<X />}
+                      label="Cancelar"
+                      color="danger"
+                    />
+                    <ActionBtn
+                      onClick={handleGerarCarne}
+                      icon={<Receipt />}
+                      label="Gerar Carnê"
+                      color="warning"
+                    />
+                  </>
+                )}
                 </div>
 
                 <div className="contracts-action-bar-end">
@@ -3592,14 +3653,16 @@ export default function ContractsPage() {
                 <Download />
                 Gerar PDF
               </button>
-              <button
-                type="button"
-                onClick={() => void handleGerarCarne()}
-                className="contracts-mobile-action-btn"
-              >
-                <Receipt />
-                Carnê
-              </button>
+              {!selectedIsSuperseded && (
+                <button
+                  type="button"
+                  onClick={() => void handleGerarCarne()}
+                  className="contracts-mobile-action-btn"
+                >
+                  <Receipt />
+                  Carnê
+                </button>
+              )}
               <a
                 href={CONTRACT_MODELS_CENTRAL_PATH}
                 className="contracts-mobile-action-btn"
@@ -3607,7 +3670,7 @@ export default function ContractsPage() {
                 <Edit />
                 Modelos
               </a>
-              {canShowRegenerateContract && (
+              {canShowRegenerateContract && !selectedIsSuperseded && (
                 <button
                   type="button"
                   onClick={openRegenerateModal}
@@ -3674,14 +3737,16 @@ export default function ContractsPage() {
                 <Edit />
                 Modelos de Contrato
               </a>
-              <button
-                type="button"
-                onClick={handleCancelar}
-                className="contracts-mobile-action-btn contracts-mobile-action-btn--danger"
-              >
-                <X />
-                Cancelar
-              </button>
+              {!selectedIsSuperseded && (
+                <button
+                  type="button"
+                  onClick={handleCancelar}
+                  className="contracts-mobile-action-btn contracts-mobile-action-btn--danger"
+                >
+                  <X />
+                  Cancelar
+                </button>
+              )}
               <details className="contracts-version-select contracts-mobile-version-select">
                 <summary className="contracts-mobile-action-btn">
                   <Layers />

@@ -32,6 +32,7 @@ export const PORTAL_CONTRACT_DOWNLOAD_PATH = '/api/portal-cliente/contract/downl
 export type PortalContractPdfSource =
   | 'pdf_signed_url'
   | 'regenerated_signed'
+  | 'archived_signed'
   | 'pdf_url'
   | 'stored_html';
 
