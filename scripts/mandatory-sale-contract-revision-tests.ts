@@ -295,6 +295,11 @@ function fakeContractHtml(opts: {
   const signatureService = read('lib/saleContractSignatureService.ts');
   assert.match(signatureService, /assertContractRevisionSendAllowed/);
   assert.match(signatureService, /markContractRevisionSent/);
+  assert.match(
+    read('lib/saleContractRevision/service.ts'),
+    /loadPendingRevisionForSourceContract\(admin, str\(contract\.id\)\)[\s\S]{0,400}SOURCE_LOCKED/,
+    'contrato assinado de origem não pode ser reenviado durante a alteração',
+  );
   assert.match(signatureService, /finalizeContractRevisionAfterSignature/);
   assert.match(read('lib/termination-documents/signatureGate.ts'), /assertContractRevisionVersionReadyToSign/);
 

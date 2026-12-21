@@ -650,7 +650,17 @@ export async function assertContractRevisionSendAllowed(
   contract: Record<string, unknown>,
 ): Promise<ContractRevisionRow | null> {
   const revision = await loadRevisionByNewContractId(admin, str(contract.id));
-  if (!revision) return null;
+  if (!revision) {
+    const sourceRevision = await loadPendingRevisionForSourceContract(admin, str(contract.id));
+    if (sourceRevision) {
+      throw new ContractRevisionError(
+        'Este contrato assinado tem uma alteração de vencimentos em andamento. Envie para assinatura a nova versão do contrato ou cancele a alteração.',
+        'SOURCE_LOCKED',
+        409,
+      );
+    }
+    return null;
+  }
   if (revision.status !== 'GENERATED' && revision.status !== 'AWAITING_SIGNATURE') {
     throw new ContractRevisionError(
       revision.status === 'CANCELLED'
