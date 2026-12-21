@@ -5,7 +5,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { parseMissingContractColumn } from '@/lib/contractRegeneration';
 import { resolveCanonicalSaleSignatureStatus } from '@/lib/saleContractDashboardStats';
-import { isAncillarySaleSignature } from '@/lib/saleContractSignatureDocumentType';
+import { isTerminationSaleSignature } from '@/lib/saleContractSignatureDocumentType';
 
 /** Colunas confirmadas em migrations — sem generated_html. */
 export const CONTRACT_LIST_SELECT_CORE = [
@@ -275,6 +275,31 @@ export async function runContractsSelectWithFallback(
   return { rows: [], selectUsed: select, error: 'Não foi possível montar consulta de contratos.' };
 }
 
+/**
+ * Nova versão de contrato assinado ainda não efetivada (ou cancelada) não é um
+ * contrato próprio na listagem: é acessada pelo contrato vigente da venda.
+ */
+async function excludeUneffectiveRevisionVersions(
+  supabase: SupabaseClient,
+  rows: Record<string, unknown>[],
+): Promise<Record<string, unknown>[]> {
+  const ids = rows.map((r) => String(r.id || '').trim()).filter(Boolean);
+  if (!ids.length) return rows;
+  const hidden = new Set<string>();
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data, error } = await supabase
+      .from('sale_contract_revisions')
+      .select('new_contract_id, status')
+      .in('new_contract_id', ids.slice(i, i + 200))
+      .neq('status', 'APPLIED');
+    if (error) return rows;
+    for (const row of (data || []) as Array<{ new_contract_id: string | null }>) {
+      if (row.new_contract_id) hidden.add(String(row.new_contract_id));
+    }
+  }
+  return hidden.size ? rows.filter((r) => !hidden.has(String(r.id || ''))) : rows;
+}
+
 export async function loadContractsListForTenant(
   supabase: SupabaseClient,
   options: {
@@ -300,7 +325,10 @@ export async function loadContractsListForTenant(
       if (res.error) {
         return { rows: [], selectUsed: select, error: res.error.message };
       }
-      const adminRows = (res.data as Record<string, unknown>[]) ?? [];
+      const adminRows = await excludeUneffectiveRevisionVersions(
+        supabase,
+        (res.data as Record<string, unknown>[]) ?? [],
+      );
       const enrichedAdmin = await enrichContractsListWithProcessSignatureStatus(
         supabase,
         adminRows,
@@ -357,7 +385,7 @@ export async function loadContractsListForTenant(
 
   const enriched = await enrichContractsListWithProcessSignatureStatus(
     supabase,
-    merged,
+    await excludeUneffectiveRevisionVersions(supabase, merged),
   );
 
   logContractsList('response', {
@@ -402,7 +430,7 @@ export async function enrichContractsListWithProcessSignatureStatus(
 
   const latestByContract = new Map<string, string>();
   for (const row of data || []) {
-    if (isAncillarySaleSignature(row as { signed_document_type?: string | null })) {
+    if (isTerminationSaleSignature(row as { signed_document_type?: string | null })) {
       continue;
     }
     const cid = String(

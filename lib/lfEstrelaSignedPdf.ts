@@ -1068,11 +1068,17 @@ export async function buildLfEstrelaSignedSaleContractPdf(input: {
       const { uploadSignedSaleContractPdf } = await import(
         '@/lib/saleContractSignatureService'
       );
+      const { data: versionRow } = await input.supabaseAdmin
+        .from('contracts')
+        .select('version')
+        .eq('id', input.contractId)
+        .maybeSingle();
       const pdfSignedUrl = await uploadSignedSaleContractPdf(
         input.supabaseAdmin,
         input.tenantId,
         input.contractNumber,
         signed,
+        (versionRow as { version?: unknown } | null)?.version,
       );
       const { error: signedUrlErr } = await input.supabaseAdmin
         .from('contracts')

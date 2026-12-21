@@ -4235,6 +4235,87 @@ export default function GISMap({
     window.open("/finance", "_blank");
   };
 
+  const openSignedContractRevision = (json: { message?: string; newContractId?: string }) => {
+    const openNow = confirm(
+      `${json.message || "Nova versão do contrato gerada."}\n\nAbrir a nova versão em Contratos para visualizar, baixar e enviar para assinatura?`,
+    );
+    if (openNow && json.newContractId) {
+      window.open(`/contracts?contractId=${encodeURIComponent(json.newContractId)}`, "_blank", "noopener");
+    }
+  };
+
+  const confirmSignedContractRevisionFromMap = async (
+    saleId: string,
+    plan: {
+      contractNumber?: string;
+      oldFirstDueDate?: string;
+      newFirstDueDate?: string;
+      oldLastDueDate?: string;
+      newLastDueDate?: string;
+      installmentsCount?: number;
+    },
+  ): Promise<string | null> => {
+    const br = (iso?: string) => {
+      const [y, m, d] = String(iso || "").slice(0, 10).split("-");
+      return y && m && d ? `${d}/${m}/${y}` : "—";
+    };
+    const ok = confirm(
+      `O contrato ${plan.contractNumber || ""} está assinado.\n\n` +
+        `Nova 1ª parcela: ${br(plan.oldFirstDueDate)} → ${br(plan.newFirstDueDate)}\n` +
+        `Última parcela: ${br(plan.oldLastDueDate)} → ${br(plan.newLastDueDate)}\n` +
+        `${plan.installmentsCount ?? ""} parcelas — valores, quantidade, entrada e pagamentos preservados.\n\n` +
+        "Será gerada uma nova versão integral do contrato com os novos vencimentos. " +
+        "O contrato assinado continua vigente e as parcelas só mudam depois que todas as partes assinarem a nova versão. " +
+        "Até lá, a emissão de boletos desta venda fica bloqueada.\n\nConfirmar?",
+    );
+    if (!ok) return null;
+    const res = await fetch(`/api/sales/${encodeURIComponent(saleId)}/contract-revision`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "create",
+        newFirstDueDate: plan.newFirstDueDate,
+        reason: "Alteração do vencimento da 1ª parcela (Editar Venda)",
+        idempotencyKey: `gis-${saleId}-${plan.newFirstDueDate}-${Date.now()}`,
+      }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || json?.success === false || !json?.revisionId) {
+      throw new Error(json?.error || "Não foi possível registrar a alteração. Nada foi alterado.");
+    }
+    return String(json.revisionId);
+  };
+
+  const regenerateSignedContractRevisionFromMap = async (contractId: string | null | undefined) => {
+    if (!contractId) {
+      alert("Alteração registrada. Regenere o contrato em Contratos para gerar a nova versão.");
+      return;
+    }
+    const regen = confirm(
+      "Alteração registrada. O contrato assinado e as parcelas continuam iguais por enquanto.\n\nRegenerar agora o contrato integral com os novos vencimentos?",
+    );
+    if (!regen) {
+      alert("Você pode regenerar depois em Contratos (aviso no contrato assinado) ou pelo mapa.");
+      return;
+    }
+    try {
+      const res = await fetch(`/api/contracts/${contractId}/regenerate`, {
+        method: "POST",
+        credentials: "include",
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || "Falha ao gerar a nova versão do contrato.");
+      }
+      openSignedContractRevision(json);
+    } catch (e: unknown) {
+      alert(
+        `${e instanceof Error ? e.message : "Falha ao gerar a nova versão do contrato."}\n\nA alteração continua registrada; nada foi aplicado às parcelas.`,
+      );
+    }
+  };
+
   const handleRegenerateContractFromMap = async (lot: any) => {
     if (!lot.contractId) {
       alert("Contrato não encontrado para este lote.");
@@ -4266,6 +4347,10 @@ export default function GISMap({
           return;
         }
         throw new Error(json.error || "Falha ao regenerar contrato");
+      }
+      if (json.contractRevision) {
+        openSignedContractRevision(json);
+        return;
       }
       alert("Contrato regenerado com sucesso.");
       if (json.contract?.id) {
@@ -6445,12 +6530,26 @@ export default function GISMap({
                     },
                   );
                   const duePayload = await dueRes.json().catch(() => ({}));
-                  if (!dueRes.ok) {
+                  if (
+                    !dueRes.ok
+                    && duePayload?.code === 'SIGNED_REVISION_AVAILABLE'
+                    && duePayload?.revisionPreview
+                  ) {
+                    const revisionId = await confirmSignedContractRevisionFromMap(
+                      ctx.saleId,
+                      duePayload.revisionPreview,
+                    );
+                    if (!revisionId) {
+                      throw new Error('Alteração de vencimentos não confirmada. Nada foi alterado.');
+                    }
+                    (ctx as { _contractRevisionId?: string })._contractRevisionId = revisionId;
+                  } else if (!dueRes.ok) {
                     throw new Error(
                       duePayload?.error || 'Falha ao atualizar vencimentos',
                     );
+                  } else {
+                    (ctx as { _dueDateOnlyEdit?: boolean })._dueDateOnlyEdit = true;
                   }
-                  (ctx as { _dueDateOnlyEdit?: boolean })._dueDateOnlyEdit = true;
                 } else {
                 let editData = data;
                 let editResult: Awaited<ReturnType<typeof updateSaleFromEdit>> | null = null;
@@ -6545,6 +6644,8 @@ export default function GISMap({
                   } else {
                     alert("Dados cadastrais atualizados. Financeiro e cronogramas SIGNAL/LOT preservados.");
                   }
+                } else if ((ctx as { _contractRevisionId?: string })._contractRevisionId) {
+                  await regenerateSignedContractRevisionFromMap(ctx.contractId);
                 } else if ((ctx as { _dueDateOnlyEdit?: boolean })._dueDateOnlyEdit) {
                   const regen =
                     ctx.contractId &&

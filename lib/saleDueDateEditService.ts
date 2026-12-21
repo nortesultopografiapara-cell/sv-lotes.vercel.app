@@ -11,22 +11,77 @@ import {
   classifyDueDateOnlyEdit,
   DUE_DATE_EDIT_INCONCLUSIVE_BLOCKED_MESSAGE,
   DUE_DATE_EDIT_NOT_DUE_ONLY_MESSAGE,
+  DUE_DATE_EDIT_SIGNED_BLOCKED_MESSAGE,
   lotScheduleShiftBlockReason,
   planDueDateOnlyUpdates,
   probeDueDateEditBankAndFinanceState,
   withEffectiveSaleDueDates,
   type DueDateReceiptRef,
 } from '@/lib/saleDueDateEdit';
+import { ContractRevisionError, previewContractRevision } from '@/lib/saleContractRevision/service';
+import {
+  CONTRACT_REVISION_MESSAGES,
+  isContractRevisionFeatureEnabled,
+  type ContractRevisionPlan,
+} from '@/lib/saleContractRevision/types';
 
 export class SaleDueDateEditError extends Error {
   code: string;
   status: number;
+  revisionPreview?: ContractRevisionPlan;
 
-  constructor(message: string, code: string, status = 400) {
+  constructor(message: string, code: string, status = 400, revisionPreview?: ContractRevisionPlan) {
     super(message);
     this.name = 'SaleDueDateEditError';
     this.code = code;
     this.status = status;
+    this.revisionPreview = revisionPreview;
+  }
+}
+
+export const SIGNED_REVISION_AVAILABLE_CODE = 'SIGNED_REVISION_AVAILABLE';
+
+/**
+ * Contrato assinado: em vez de bloquear, prepara a prévia da nova versão
+ * integral do contrato. Nada é gravado aqui.
+ */
+async function signedContractRevisionOffer(
+  admin: SupabaseClient,
+  input: {
+    saleId: string;
+    tenantId: string;
+    classification: { lotDueChanged: boolean; signalDueChanged: boolean; entryDueChanged: boolean };
+    newFirstDueDate: string;
+  },
+): Promise<SaleDueDateEditError> {
+  if (!isContractRevisionFeatureEnabled()) {
+    return new SaleDueDateEditError(DUE_DATE_EDIT_SIGNED_BLOCKED_MESSAGE, 'SIGNED', 409);
+  }
+  const { classification } = input;
+  if (!classification.lotDueChanged || classification.signalDueChanged || classification.entryDueChanged) {
+    return new SaleDueDateEditError(
+      CONTRACT_REVISION_MESSAGES.other_fields_changed,
+      'SIGNED_ONLY_LOT_FIRST_DUE',
+      409,
+    );
+  }
+  try {
+    const plan = await previewContractRevision(admin, {
+      saleId: input.saleId,
+      companyId: input.tenantId,
+      newFirstDueDate: input.newFirstDueDate,
+    });
+    return new SaleDueDateEditError(
+      'O contrato desta venda já está assinado. A alteração gera uma nova versão integral do contrato, com os novos vencimentos, que precisa ser assinada por todas as partes. O contrato assinado continua vigente até lá.',
+      SIGNED_REVISION_AVAILABLE_CODE,
+      409,
+      plan,
+    );
+  } catch (err) {
+    if (err instanceof ContractRevisionError) {
+      return new SaleDueDateEditError(err.message, err.code, err.status);
+    }
+    throw err;
   }
 }
 
@@ -138,6 +193,14 @@ export async function applySaleDueDateEdit(
     signedContract: probe.signedContract,
     inconclusive: probe.inconclusive,
   });
+  if (!eligibility.eligible && eligibility.code === 'signed') {
+    throw await signedContractRevisionOffer(admin, {
+      saleId,
+      tenantId,
+      classification,
+      newFirstDueDate: String(input.form.first_installment_due_date || '').slice(0, 10),
+    });
+  }
   if (!eligibility.eligible) {
     throw new SaleDueDateEditError(
       eligibility.blockedReason || DUE_DATE_EDIT_INCONCLUSIVE_BLOCKED_MESSAGE,

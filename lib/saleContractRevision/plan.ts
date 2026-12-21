@@ -1,7 +1,7 @@
 /**
- * Regras puras do aditivo de vencimentos (sem I/O).
- * A mesma conferência é repetida no banco (`sale_due_date_amendment_plan_issue`)
- * na criação, antes de cada assinatura e na aplicação.
+ * Regras puras da alteração de vencimentos em contrato assinado (sem I/O).
+ * A mesma conferência é repetida no banco (`sale_contract_revision_plan_issue`)
+ * na criação, na geração da nova versão e na aplicação.
  */
 
 import { parseInstallmentCorrectionType } from '@/lib/installmentCorrectionType';
@@ -12,19 +12,18 @@ import {
   isSignalScheduleReceipt,
 } from '@/lib/saleEditFinanceRecalc';
 import {
-  DUE_DATE_AMENDMENT_MAX_MONTHS_AHEAD,
-  DUE_DATE_AMENDMENT_MESSAGES,
-  DUE_DATE_AMENDMENT_PLAN_VERSION,
-  DUE_DATE_AMENDMENT_REASON_MAX,
-  DUE_DATE_AMENDMENT_REASON_MIN,
-  type DueDateAmendmentBlockCode,
-  type DueDateAmendmentPlan,
-  type DueDateAmendmentPreserved,
-  type DueDateAmendmentSigner,
-  type DueDateAmendmentUpdate,
-} from '@/lib/saleDueDateAmendment/types';
+  CONTRACT_REVISION_MAX_MONTHS_AHEAD,
+  CONTRACT_REVISION_MESSAGES,
+  CONTRACT_REVISION_PLAN_VERSION,
+  CONTRACT_REVISION_REASON_MAX,
+  type ContractRevisionBlockCode,
+  type ContractRevisionPlan,
+  type ContractRevisionPreserved,
+  type ContractRevisionSigner,
+  type ContractRevisionUpdate,
+} from '@/lib/saleContractRevision/types';
 
-export type AmendmentReceiptRow = {
+export type RevisionReceiptRow = {
   id: string;
   installment_number?: number | string | null;
   amount?: number | string | null;
@@ -35,7 +34,7 @@ export type AmendmentReceiptRow = {
   schedule_group?: string | null;
 };
 
-export type AmendmentSaleRow = {
+export type RevisionSaleRow = {
   id: string;
   company_id?: string | null;
   tenant_id?: string | null;
@@ -48,8 +47,8 @@ export type AmendmentSaleRow = {
   installment_correction_type?: string | null;
 };
 
-export type AmendmentEligibilityInput = {
-  sale: AmendmentSaleRow;
+export type RevisionEligibilityInput = {
+  sale: RevisionSaleRow;
   companyId: string;
   contract: {
     id: string;
@@ -58,21 +57,21 @@ export type AmendmentEligibilityInput = {
     current: boolean;
     cancelled: boolean;
   } | null;
-  receipts: AmendmentReceiptRow[];
+  receipts: RevisionReceiptRow[];
   balloonCount: number;
   chargeBlockReason: string | null;
   inFlight: boolean;
-  signers: DueDateAmendmentSigner[];
+  signers: ContractRevisionSigner[];
 };
 
-export type AmendmentBlock = {
+export type RevisionBlock = {
   ok: false;
-  code: DueDateAmendmentBlockCode;
+  code: ContractRevisionBlockCode;
   message: string;
   detail?: string;
 };
 
-export type AmendmentEligibility =
+export type RevisionEligibility =
   | {
       ok: true;
       lot: Array<{
@@ -81,18 +80,18 @@ export type AmendmentEligibility =
         amount: number;
         due_date: string;
       }>;
-      preserved: DueDateAmendmentPreserved[];
+      preserved: ContractRevisionPreserved[];
       oldFirstDueDate: string;
       oldLastDueDate: string;
       installmentAmount: number;
       residualLastAmount: number | null;
     }
-  | AmendmentBlock;
+  | RevisionBlock;
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-function block(code: DueDateAmendmentBlockCode, detail?: string): AmendmentBlock {
-  return { ok: false, code, message: DUE_DATE_AMENDMENT_MESSAGES[code], detail };
+function block(code: ContractRevisionBlockCode, detail?: string): RevisionBlock {
+  return { ok: false, code, message: CONTRACT_REVISION_MESSAGES[code], detail };
 }
 
 function num(value: unknown): number {
@@ -124,7 +123,7 @@ export function todayIsoSaoPaulo(now = new Date()): string {
 }
 
 /** Pagamento total ou parcial registrado (qualquer evidência). */
-export function receiptHasPayment(row: AmendmentReceiptRow): boolean {
+export function receiptHasPayment(row: RevisionReceiptRow): boolean {
   const st = String(row.status || '').trim().toLowerCase();
   if (st === 'pago' || st === 'paid' || st === 'paga') return true;
   if (st.includes('parcial') || st.includes('partial')) return true;
@@ -142,19 +141,19 @@ export function isIndexedCorrection(raw: unknown): boolean {
   return parsed === 'IPCA' || parsed === 'IGPM' || parsed === 'INCC';
 }
 
-function preservedKind(row: AmendmentReceiptRow, n: number): DueDateAmendmentPreserved['kind'] {
+function preservedKind(row: RevisionReceiptRow, n: number): ContractRevisionPreserved['kind'] {
   if (isSignalScheduleReceipt(row) && n >= 1) return 'SIGNAL';
   if (n === 0) return 'ENTRY';
   return 'OTHER';
 }
 
 /**
- * Classifica a venda para o aditivo V1.
+ * Classifica a venda para a nova versão contratual (V1).
  * Permitido: mensal regular, valor fixo (residual na última), entrada e sinal preservados.
  */
-export function assessDueDateAmendmentEligibility(
-  input: AmendmentEligibilityInput,
-): AmendmentEligibility {
+export function assessContractRevisionEligibility(
+  input: RevisionEligibilityInput,
+): RevisionEligibility {
   const { sale, contract } = input;
   const saleCompany = String(sale.company_id || sale.tenant_id || '');
   if (!saleCompany || (saleCompany !== input.companyId && String(sale.tenant_id || '') !== input.companyId)) {
@@ -170,8 +169,8 @@ export function assessDueDateAmendmentEligibility(
   if (input.chargeBlockReason) return block('charges', input.chargeBlockReason);
 
   const active = input.receipts.filter((r) => !isCancelledFinanceReceipt(r));
-  const lot: Array<{ id: string; installment_number: number; amount: number; due_date: string; row: AmendmentReceiptRow }> = [];
-  const preserved: DueDateAmendmentPreserved[] = [];
+  const lot: Array<{ id: string; installment_number: number; amount: number; due_date: string; row: RevisionReceiptRow }> = [];
+  const preserved: ContractRevisionPreserved[] = [];
 
   for (const row of active) {
     const n = num(row.installment_number);
@@ -237,26 +236,25 @@ export function validateNewFirstDueDate(input: {
   newFirstDueDate: string;
   oldFirstDueDate: string;
   today: string;
-}): AmendmentBlock | null {
+}): RevisionBlock | null {
   const next = isoDateOnly(input.newFirstDueDate);
   if (!next) return block('invalid_date');
   if (next === input.oldFirstDueDate) return block('same_date');
   if (next < input.today) return block('past_date');
-  if (next > addMonthsKeepingEndOfMonth(input.today, DUE_DATE_AMENDMENT_MAX_MONTHS_AHEAD)) {
+  if (next > addMonthsKeepingEndOfMonth(input.today, CONTRACT_REVISION_MAX_MONTHS_AHEAD)) {
     return block('too_far');
   }
   return null;
 }
 
-export function validateAmendmentReason(reason: string): AmendmentBlock | null {
-  const text = String(reason || '').trim();
-  if (text.length < DUE_DATE_AMENDMENT_REASON_MIN || text.length > DUE_DATE_AMENDMENT_REASON_MAX) {
-    return block('reason_required');
-  }
-  return null;
+/** Observação opcional; só limita o tamanho. */
+export function normalizeRevisionReason(reason: unknown): string | null {
+  const text = String(reason ?? '').trim();
+  if (!text) return null;
+  return text.slice(0, CONTRACT_REVISION_REASON_MAX);
 }
 
-export function resolveSaleValue(sale: AmendmentSaleRow): number {
+export function resolveSaleValue(sale: RevisionSaleRow): number {
   for (const raw of [sale.total_value, sale.agreed_price, sale.sale_value, sale.value]) {
     const n = num(raw);
     if (Number.isFinite(n) && n > 0) return round2(n);
@@ -264,17 +262,17 @@ export function resolveSaleValue(sale: AmendmentSaleRow): number {
   return 0;
 }
 
-export function buildDueDateAmendmentPlan(input: {
-  eligibility: Extract<AmendmentEligibility, { ok: true }>;
-  sale: AmendmentSaleRow;
+export function buildContractRevisionPlan(input: {
+  eligibility: Extract<RevisionEligibility, { ok: true }>;
+  sale: RevisionSaleRow;
   companyId: string;
   contract: { id: string; number: string };
   newFirstDueDate: string;
-  signers: DueDateAmendmentSigner[];
-}): DueDateAmendmentPlan {
+  signers: ContractRevisionSigner[];
+}): ContractRevisionPlan {
   const { eligibility } = input;
   const base = eligibility.lot[0].installment_number;
-  const updates: DueDateAmendmentUpdate[] = eligibility.lot.map((p) => ({
+  const updates: ContractRevisionUpdate[] = eligibility.lot.map((p) => ({
     id: p.id,
     installment_number: p.installment_number,
     amount: p.amount,
@@ -287,7 +285,7 @@ export function buildDueDateAmendmentPlan(input: {
   const saleValue = resolveSaleValue(input.sale) || round2(balanceDue + preservedAmount);
 
   return {
-    version: DUE_DATE_AMENDMENT_PLAN_VERSION,
+    version: CONTRACT_REVISION_PLAN_VERSION,
     saleId: input.sale.id,
     companyId: input.companyId,
     contractId: input.contract.id,

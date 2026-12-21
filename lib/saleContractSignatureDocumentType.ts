@@ -5,7 +5,6 @@
 
 export const SALE_CONTRACT_SIGNED_DOCUMENT_TYPE = 'CONTRATO_VENDA';
 export const TERMINATION_SIGNED_DOCUMENT_TYPE = 'TERMO';
-export const DUE_DATE_AMENDMENT_SIGNED_DOCUMENT_TYPE = 'ADITIVO_VENCIMENTOS';
 
 export function isTerminationSaleSignature(row: {
   signed_document_type?: string | null;
@@ -16,30 +15,10 @@ export function isTerminationSaleSignature(row: {
   return t === 'TERMO' || t === 'DESISTENCIA' || t === 'TERMINATION';
 }
 
-export function isDueDateAmendmentSaleSignature(row: {
-  signed_document_type?: string | null;
-} | null | undefined): boolean {
-  return (
-    String(row?.signed_document_type || '')
-      .trim()
-      .toUpperCase() === DUE_DATE_AMENDMENT_SIGNED_DOCUMENT_TYPE
-  );
-}
-
-/**
- * Documento acessório assinado no mesmo motor (termo ou aditivo):
- * nunca representa nem altera o status de assinatura do contrato de venda.
- */
-export function isAncillarySaleSignature(row: {
-  signed_document_type?: string | null;
-} | null | undefined): boolean {
-  return isTerminationSaleSignature(row) || isDueDateAmendmentSaleSignature(row);
-}
-
 export function excludeTerminationSignatures<
   T extends { signed_document_type?: string | null },
 >(rows: T[]): T[] {
-  return rows.filter((row) => !isAncillarySaleSignature(row));
+  return rows.filter((row) => !isTerminationSaleSignature(row));
 }
 
 export function pickLatestNonTerminationSignature<

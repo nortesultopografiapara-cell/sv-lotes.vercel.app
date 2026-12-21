@@ -852,12 +852,11 @@ export async function authorizeAndExecuteInternalVendorSign(
       },
     };
   } catch (err) {
-    const amendmentBlocked = err instanceof Error && err.name === 'DueDateAmendmentSignatureBlockedError';
     return {
       verify,
       result: {
         ok: false,
-        code: amendmentBlocked ? 'precondition' : 'persistence_failed',
+        code: 'persistence_failed',
         kind: target.kind,
         requestedBy: op.operatorId,
         tenantId,

@@ -164,6 +164,19 @@ function packResult(input: {
   };
 }
 
+async function isContractRevisionNewVersion(
+  supabaseAdmin: SupabaseClient,
+  contractId: string,
+): Promise<boolean> {
+  const { data, error } = await supabaseAdmin
+    .from('sale_contract_revisions')
+    .select('id')
+    .eq('new_contract_id', contractId)
+    .limit(1);
+  if (error) return false;
+  return Array.isArray(data) && data.length > 0;
+}
+
 export async function collectContractLineageIds(
   supabaseAdmin: SupabaseClient,
   input: {
@@ -294,14 +307,18 @@ export async function getContractSignedParties(
   },
 ): Promise<ContractSignedPartiesResult> {
   const id = String(contractId || '').trim();
-  const lineageContractIds = id
-    ? await collectContractLineageIds(supabaseAdmin, {
-        contractId: id,
-        saleId: options?.saleId,
-        regeneratedFrom: options?.regeneratedFrom,
-        contractNumber: options?.contractNumber,
-      })
-    : [];
+  // Nova versão de revisão contratual exige assinaturas próprias: nunca herdar as do contrato anterior.
+  const ownSignaturesOnly = id ? await isContractRevisionNewVersion(supabaseAdmin, id) : false;
+  const lineageContractIds = !id
+    ? []
+    : ownSignaturesOnly
+      ? [id]
+      : await collectContractLineageIds(supabaseAdmin, {
+          contractId: id,
+          saleId: options?.saleId,
+          regeneratedFrom: options?.regeneratedFrom,
+          contractNumber: options?.contractNumber,
+        });
   const empty = packResult({
     contractId: id,
     process: null,
@@ -361,7 +378,7 @@ export async function getContractSignedParties(
     }
   }
 
-  const saleId = String(options?.saleId || '').trim();
+  const saleId = ownSignaturesOnly ? '' : String(options?.saleId || '').trim();
   if (saleId) {
     const { data, error } = await supabaseAdmin
       .from('contract_signature_parties')

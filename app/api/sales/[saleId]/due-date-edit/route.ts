@@ -122,7 +122,11 @@ export async function POST(
   } catch (err) {
     if (err instanceof SaleDueDateEditError) {
       return NextResponse.json(
-        { error: err.message, code: err.code },
+        {
+          error: err.message,
+          code: err.code,
+          ...(err.revisionPreview ? { revisionPreview: err.revisionPreview } : {}),
+        },
         { status: err.status },
       );
     }

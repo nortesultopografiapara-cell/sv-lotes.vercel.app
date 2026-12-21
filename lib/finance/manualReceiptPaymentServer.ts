@@ -89,6 +89,7 @@ export async function loadManualReceiptRow(
       .from('contracts')
       .select('id, contract_number')
       .eq('sale_id', saleId)
+      .order('is_current', { ascending: false, nullsFirst: false })
       .order('created_at', { ascending: false })
       .limit(1);
     if (contractError) {

@@ -106,8 +106,71 @@ export async function POST(
     });
 
     const resolvedContractId = String(contract.id || contractId);
+    const revisionService = await import('@/lib/saleContractRevision/service');
+    const revisionOfThis = await revisionService.loadRevisionByNewContractId(supabase, resolvedContractId);
+    if (revisionOfThis) {
+      mark('response', { status: 409, reason: 'revision_version' });
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            'Esta é uma nova versão gerada por alteração de vencimentos de contrato assinado. Ela não é regenerada isoladamente; para mudar o conteúdo, cancele a alteração e edite a venda novamente.',
+          code: 'CONTRACT_REVISION_VERSION',
+        },
+        { status: 409 },
+      );
+    }
     const { contractReplacementBlocked } = await import('@/lib/contractVersionSwap');
     if (contractReplacementBlocked(contract)) {
+      const pendingRevision = await revisionService.loadPendingRevisionForSourceContract(
+        supabase,
+        resolvedContractId,
+      );
+      if (pendingRevision && pendingRevision.company_id === session.contractTenantId) {
+        try {
+          const generated = await revisionService.generateContractRevisionVersion(supabase, {
+            revisionId: pendingRevision.id,
+            companyId: session.contractTenantId,
+            actorUserId: user.id,
+            session,
+          });
+          const { listSaleContractVersions } = await import('@/lib/contractRegeneration');
+          const versions = await listSaleContractVersions(supabase, String(contract.sale_id || ''));
+          const { data: newRowData } = await supabase
+            .from('contracts')
+            .select('*')
+            .eq('id', generated.newContractId)
+            .maybeSingle();
+          const newRow = (newRowData as Record<string, unknown> | null) || null;
+          mark('response', { status: 200, reason: 'revision_version_generated', newId: generated.newContractId });
+          return NextResponse.json({
+            success: true,
+            contractRevision: true,
+            revisionId: pendingRevision.id,
+            newContractId: generated.newContractId,
+            contract: newRow,
+            versions,
+            oldVersion: contract.version ?? null,
+            newVersion: newRow?.version ?? generated.version,
+            message:
+              'Nova versão integral do contrato gerada com os novos vencimentos. Ela precisa ser assinada por todas as partes; até lá, o contrato assinado continua vigente e o financeiro não muda.',
+          });
+        } catch (revisionErr) {
+          if (revisionErr instanceof revisionService.ContractRevisionError) {
+            mark('response', { status: revisionErr.status, reason: revisionErr.code });
+            return NextResponse.json(
+              {
+                success: false,
+                error: revisionErr.message,
+                code: revisionErr.code,
+                ...(revisionErr.detail ? { detail: revisionErr.detail } : {}),
+              },
+              { status: revisionErr.status },
+            );
+          }
+          throw revisionErr;
+        }
+      }
       mark('response', { status: 409, reason: 'signed_preserved' });
       return NextResponse.json(
         {

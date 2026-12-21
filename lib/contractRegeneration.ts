@@ -748,11 +748,21 @@ export async function listSaleContractVersions(
   );
 }
 
+/**
+ * Cronograma autorizado ainda não aplicado ao financeiro (nova versão de
+ * contrato assinado). Sem overrides, a regeneração usa só os dados do banco.
+ */
+export type FreshContractScheduleOverrides = {
+  receiptDueDatesById?: Record<string, string>;
+  sale?: Record<string, unknown>;
+};
+
 /** Busca entidades atuais no banco — isoladas por tenant_id; sem HTML/PDF antigo. */
 export async function loadFreshRegenerationEntities(
   supabase: SupabaseClient,
   contract: Record<string, unknown>,
   session: RegenerationSession,
+  overrides?: FreshContractScheduleOverrides,
 ) {
   const tenantId = session.contractTenantId;
   const customerId = contract.customer_id as string | undefined;
@@ -763,6 +773,9 @@ export async function loadFreshRegenerationEntities(
   let sale: Record<string, unknown> = {};
   if (saleId) {
     sale = await fetchScopedEntity(supabase, 'sales', saleId, tenantId, 'Venda');
+  }
+  if (overrides?.sale) {
+    sale = { ...sale, ...overrides.sale };
   }
 
   let customer: Record<string, unknown> = {};
@@ -781,7 +794,7 @@ export async function loadFreshRegenerationEntities(
   if (saleId) {
     let recQuery = supabase
       .from('finance_receipts')
-      .select('amount, due_date, status, installment_number, schedule_group')
+      .select('id, amount, due_date, status, installment_number, schedule_group')
       .eq('sale_id', saleId)
       .neq('status', 'cancelado');
     recQuery = recQuery.eq('tenant_id', tenantId);
@@ -790,7 +803,7 @@ export async function loadFreshRegenerationEntities(
     if (recErr?.message?.includes('schedule_group')) {
       const withoutGroup = await supabase
         .from('finance_receipts')
-        .select('amount, due_date, status, installment_number')
+        .select('id, amount, due_date, status, installment_number')
         .eq('sale_id', saleId)
         .neq('status', 'cancelado')
         .eq('tenant_id', tenantId);
@@ -803,7 +816,7 @@ export async function loadFreshRegenerationEntities(
     if (recErr?.message?.includes('tenant_id')) {
       const fallback = await supabase
         .from('finance_receipts')
-        .select('amount, due_date, status, installment_number')
+        .select('id, amount, due_date, status, installment_number')
         .eq('sale_id', saleId)
         .neq('status', 'cancelado');
       recs = fallback.data
@@ -812,10 +825,19 @@ export async function loadFreshRegenerationEntities(
       recErr = fallback.error;
     }
 
+    const dueOverrides = overrides?.receiptDueDatesById;
+    if (recErr && dueOverrides) {
+      throw new Error('Não foi possível carregar as parcelas para gerar a nova versão do contrato.');
+    }
     if (recErr) {
       console.warn('REGENERATE_RECEIPTS_LOAD', recErr.message);
     } else if (recs?.length) {
-      finance_receipts = recs as Array<Record<string, unknown>>;
+      finance_receipts = dueOverrides
+        ? (recs as Array<Record<string, unknown>>).map((row) => {
+            const next = dueOverrides[String(row.id || '')];
+            return next ? { ...row, due_date: next } : row;
+          })
+        : (recs as Array<Record<string, unknown>>);
       receipts_sum = recs.reduce(
         (a, b) => a + Number((b as { amount?: number }).amount || 0),
         0,
@@ -906,6 +928,7 @@ export async function buildFreshSaleContractHtml(
   supabase: SupabaseClient,
   contract: Record<string, unknown>,
   session: RegenerationSession,
+  overrides?: FreshContractScheduleOverrides,
 ): Promise<{
   html: string;
   contractNumber: string;
@@ -917,7 +940,7 @@ export async function buildFreshSaleContractHtml(
   tenant: Record<string, unknown>;
   receipts_sum: number;
 }> {
-  const fresh = await loadFreshRegenerationEntities(supabase, contract, session);
+  const fresh = await loadFreshRegenerationEntities(supabase, contract, session, overrides);
   const {
     company,
     customer,

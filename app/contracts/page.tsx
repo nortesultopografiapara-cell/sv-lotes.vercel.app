@@ -78,6 +78,9 @@ import {
   type SaleContractSignatureSectionHandle,
 } from "@/components/contracts/SaleContractSignatureSection";
 import { LegacyContractDocumentsSection } from "@/components/contracts/LegacyContractDocumentsSection";
+import ContractRevisionBanner, {
+  type ContractRevisionBannerState,
+} from "@/components/contracts/ContractRevisionBanner";
 import { AssistantContractUiBridge } from "@/components/assistant/AssistantContractUiBridge";
 import { TerminationOperationDocumentsSection } from "@/components/sales/TerminationOperationDocumentsSection";
 import {
@@ -643,6 +646,12 @@ export default function ContractsPage() {
   const [receipts, setReceipts] = useState<any[]>([]);
   const [receiptsLoadError, setReceiptsLoadError] = useState<string | null>(null);
   const [contractVersions, setContractVersions] = useState<any[]>([]);
+  const [contractRevisionLabels, setContractRevisionLabels] = useState<
+    Record<string, { role: "SOURCE" | "NEW"; status: string; label: string }>
+  >({});
+  const [revisionBannerState, setRevisionBannerState] =
+    useState<ContractRevisionBannerState>({ isUneffectiveRevisionVersion: false });
+  const [contractVersionsRefreshKey, setContractVersionsRefreshKey] = useState(0);
   const [viewedVersionId, setViewedVersionId] = useState<string | null>(null);
   const [showRegenerateModal, setShowRegenerateModal] = useState(false);
   const [regeneratingContract, setRegeneratingContract] = useState(false);
@@ -832,30 +841,41 @@ export default function ContractsPage() {
     let active = true;
     async function loadVersions() {
       if (!selectedContract?.id) {
-        if (active) setContractVersions([]);
+        if (active) {
+          setContractVersions([]);
+          setContractRevisionLabels({});
+        }
         return;
       }
       try {
-        const { ok, data, error } = await fetchJsonWithTimeout<{ versions?: unknown[] }>(
+        const { ok, data, error } = await fetchJsonWithTimeout<{
+          versions?: unknown[];
+          revisionLabels?: Record<string, { role: "SOURCE" | "NEW"; status: string; label: string }>;
+        }>(
           `/api/contracts/${selectedContract.id}/versions`,
           { credentials: "include" },
           CONTRACTS_FETCH_TIMEOUT_MS,
         );
         if (active && ok) {
           setContractVersions(data?.versions || []);
+          setContractRevisionLabels(data?.revisionLabels || {});
         } else if (active) {
           setContractVersions([]);
+          setContractRevisionLabels({});
           if (error) console.warn("[CONTRATOS] versions", error);
         }
       } catch {
-        if (active) setContractVersions([]);
+        if (active) {
+          setContractVersions([]);
+          setContractRevisionLabels({});
+        }
       }
     }
     void loadVersions();
     return () => {
       active = false;
     };
-  }, [selectedContract?.id]);
+  }, [selectedContract?.id, contractVersionsRefreshKey]);
 
   useEffect(() => {
     const contractId = String(selectedContract?.id || "");
@@ -1022,6 +1042,42 @@ export default function ContractsPage() {
 
   const isSupersededContract = (c: any) =>
     normalizeContractStatus(c?.status) === "superseded";
+
+  const deepLinkConsumedRef = useRef(false);
+  useEffect(() => {
+    if (deepLinkConsumedRef.current || loading || !user || typeof window === "undefined") return;
+    const deepLinkId = new URLSearchParams(window.location.search).get("contractId");
+    if (!deepLinkId) return;
+    deepLinkConsumedRef.current = true;
+    void openContractById(deepLinkId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, user]);
+
+  const selectedRevisionLabel = selectedContract?.id
+    ? contractRevisionLabels[String(selectedContract.id)]
+    : undefined;
+  const selectedIsUneffectiveRevisionVersion =
+    revisionBannerState.isUneffectiveRevisionVersion ||
+    (selectedRevisionLabel?.role === "NEW" && selectedRevisionLabel.status !== "APPLIED");
+
+  const openContractById = async (contractId: string) => {
+    const { data, error } = await supabase
+      .from("contracts")
+      .select("*")
+      .eq("id", contractId)
+      .maybeSingle();
+    if (error || !data) {
+      setContractToast("Não foi possível abrir a versão do contrato.");
+      return;
+    }
+    try {
+      const [one] = await enrichContractsWithRelations([data]);
+      setSelectedContract(one || data);
+    } catch {
+      setSelectedContract(data);
+    }
+    setActiveTab("Visualização");
+  };
 
   const canShowRegenerateContract = isPartnerPanelAdmin(user?.role) && !ownerReadOnly;
 
@@ -1738,6 +1794,12 @@ export default function ContractsPage() {
   const handleCancelar = async () => {
     if (blockOwnerWriteOnClient(user?.role)) return;
     if (!selectedContract) return;
+    if (selectedIsUneffectiveRevisionVersion) {
+      alert(
+        "Esta é uma nova versão do contrato ainda não efetivada. Para desistir, use “Cancelar alteração” no aviso acima; a venda e o contrato assinado não são cancelados.",
+      );
+      return;
+    }
     if (
       !confirm(
         "Deseja realmente cancelar este contrato? Essa ação também cancelará a Venda relacionada.",
@@ -2002,6 +2064,12 @@ export default function ContractsPage() {
       alert("Apenas administradores podem regenerar contratos.");
       return;
     }
+    if (selectedIsUneffectiveRevisionVersion) {
+      alert(
+        "Esta nova versão já foi gerada a partir do contrato assinado. Para gerar outra, cancele a alteração e refaça a edição de vencimentos.",
+      );
+      return;
+    }
     console.log("CONTRACT_REGENERATE_CLICK", { contractId: selectedContract.id });
     setShowRegenerateModal(true);
   };
@@ -2118,6 +2186,8 @@ export default function ContractsPage() {
         customerId?: string;
         contract?: { id?: string; needs_regenerar?: boolean };
         versions?: unknown[];
+        contractRevision?: boolean;
+        message?: string;
       }>(
         `/api/contracts/${selectedContract.id}/regenerate`,
         {
@@ -2168,7 +2238,12 @@ export default function ContractsPage() {
 
       setCustomerContractValidation(null);
       setContractViewError(null);
-      setContractToast("Contrato regenerado com sucesso.");
+      setContractToast(
+        json.contractRevision && json.message
+          ? json.message
+          : "Contrato regenerado com sucesso.",
+      );
+      if (json.contractRevision) setContractVersionsRefreshKey((k) => k + 1);
       setActiveTab("Visualização");
       // HTML já foi persistido pela API — apenas refetch (sem refresh=1 forçado).
       setContractHtmlRetryKey((k) => k + 1);
@@ -2777,6 +2852,20 @@ export default function ContractsPage() {
                   }}
                 />
                 </div>
+                <ContractRevisionBanner
+                  contract={selectedContract}
+                  onOpenContract={openContractById}
+                  onStateChange={setRevisionBannerState}
+                  onChanged={() => {
+                    setContractVersionsRefreshKey((k) => k + 1);
+                    void reloadContractsList()
+                      .then((rows) => {
+                        setContracts(rows);
+                        processContractsFromRows(rows);
+                      })
+                      .catch(() => undefined);
+                  }}
+                />
               </div>
 
               {/* Tabs */}
@@ -3196,6 +3285,11 @@ export default function ContractsPage() {
                                     Contrato regenerado (v
                                     {Math.max(1, (ver.version ?? 2) - 1)} → v
                                     {ver.version ?? 1})
+                                  </p>
+                                )}
+                                {contractRevisionLabels[String(ver.id)] && (
+                                  <p className="text-xs text-sky-300/90 mt-0.5">
+                                    {contractRevisionLabels[String(ver.id)].label}
                                   </p>
                                 )}
                               </div>

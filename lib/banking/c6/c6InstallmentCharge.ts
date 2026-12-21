@@ -694,9 +694,9 @@ export async function emitC6InstallmentBoleto(
     receiptId: installmentId,
   });
   if (clean(receipt.sale_id)) {
-    const { dueDateAmendmentChargeBlockReason } = await import('@/lib/saleDueDateAmendment/service');
-    const amendmentBlock = await dueDateAmendmentChargeBlockReason(admin, clean(receipt.sale_id));
-    if (amendmentBlock) throw new Error(amendmentBlock);
+    const { contractRevisionChargeBlockReason } = await import('@/lib/saleContractRevision/service');
+    const revisionBlock = await contractRevisionChargeBlockReason(admin, clean(receipt.sale_id));
+    if (revisionBlock) throw new Error(revisionBlock);
   }
   if (!resumeUnsent && !preparedAttempt) {
     const reserved = await admin.rpc('reserve_c6_bolepix', {

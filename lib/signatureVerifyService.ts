@@ -132,20 +132,6 @@ async function resolveSaleValidation(
     .maybeSingle();
 
   const contractRow = (contract || {}) as Record<string, unknown>;
-  let documentNumber = String(contractRow.contract_number || '—');
-  if (String(row.signed_document_type || '').toUpperCase() === 'ADITIVO_VENCIMENTOS') {
-    const { data: amendment } = await supabaseAdmin
-      .from('sale_due_date_amendments')
-      .select('document_number')
-      .eq('signature_id', String(row.id || ''))
-      .maybeSingle();
-    const amendmentNumber = String(
-      (amendment as { document_number?: string } | null)?.document_number || '',
-    ).trim();
-    if (amendmentNumber) {
-      documentNumber = `${amendmentNumber} (aditivo ao contrato ${contractRow.contract_number || '—'})`;
-    }
-  }
   const tenantId = String(contractRow.tenant_id || contractRow.company_id || '');
   let issuer = 'SV LOTES';
   if (tenantId) {
@@ -233,7 +219,7 @@ async function resolveSaleValidation(
     status,
     title: 'Validação de Assinatura Eletrônica — SV LOTES',
     document: {
-      number: documentNumber,
+      number: String(contractRow.contract_number || '—'),
       type: documentTypeLabel(String(row.signed_document_type || 'CONTRATO_VENDA')),
       typeCode: String(row.signed_document_type || 'CONTRATO_VENDA'),
       issuer,

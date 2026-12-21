@@ -6,11 +6,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   canceledOriginalContractBlocksSignature,
-  isDueDateAmendmentSaleSignature,
   isSignedSaleContractStatus,
   isTerminationSaleSignature,
 } from '@/lib/saleContractSignatureDocumentType';
 import { SaleContractSignatureError } from '@/lib/saleContractSignatureErrors';
+import { assertContractRevisionVersionReadyToSign } from '@/lib/saleContractRevision/signatureGate';
 import { loadTerminationDocumentBySale } from '@/lib/termination-documents/persist';
 
 const CANCELED_CONTRACT_SIGN_MESSAGE =
@@ -80,6 +80,7 @@ export async function assertTerminationInstrumentReadyToSign(
 export async function assertOriginalContractAllowsElectronicSignature(
   admin: SupabaseClient,
   signature: {
+    id?: string | null;
     signed_document_type?: string | null;
     contract_id: string;
     tenant_id?: string | null;
@@ -101,13 +102,7 @@ export async function assertOriginalContractAllowsElectronicSignature(
     return;
   }
 
-  if (isDueDateAmendmentSaleSignature(signature)) {
-    const { assertDueDateAmendmentReadyToSign } = await import(
-      '@/lib/saleDueDateAmendment/signatureGate'
-    );
-    await assertDueDateAmendmentReadyToSign(admin, signature);
-    return;
-  }
+  await assertContractRevisionVersionReadyToSign(admin, signature);
 
   if (options?.skipAlreadySignedCheck) return;
 

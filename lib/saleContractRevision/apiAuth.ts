@@ -8,21 +8,22 @@ import {
   getRequestAuthUser,
   resolveCallerProfile,
 } from '@/lib/supabase/server';
-import { DueDateAmendmentError, loadAmendmentOrThrow, type DueDateAmendmentRow } from './service';
+import { ContractRevisionError, loadRevisionOrThrow, type ContractRevisionRow } from './service';
 
-export type DueDateAmendmentApiAuth = {
+export type ContractRevisionApiAuth = {
   admin: SupabaseClient;
   userId: string;
   companyId: string;
+  callerRole: string;
   canWrite: boolean;
 };
 
 /** Leitura: acesso à venda (mesma empresa). Escrita: também administrador da empresa. */
-export async function authorizeDueDateAmendmentApi(
+export async function authorizeContractRevisionApi(
   request: Request,
   saleId: string,
   opts: { write: boolean },
-): Promise<DueDateAmendmentApiAuth | { error: NextResponse }> {
+): Promise<ContractRevisionApiAuth | { error: NextResponse }> {
   const { user, configError } = await getRequestAuthUser(request);
   if (configError || !user) {
     return {
@@ -43,35 +44,41 @@ export async function authorizeDueDateAmendmentApi(
   }
   const ctx = await assertSaleDocumentSaleAccess(admin, saleId, user.id);
   const profile = await resolveCallerProfile(admin, user.id);
+  const callerRole = String(profile?.role || '').toUpperCase();
   const canWrite = isPartnerPanelAdmin(profile?.role ?? null);
   if (opts.write && !canWrite) {
     return {
       error: NextResponse.json(
-        { success: false, error: 'Somente administradores da empresa podem operar aditivos de vencimentos.' },
+        { success: false, error: 'Somente administradores da empresa podem alterar vencimentos de contrato assinado.' },
         { status: 403 },
       ),
     };
   }
-  return { admin, userId: user.id, companyId: ctx.companyId, canWrite };
+  return { admin, userId: user.id, companyId: ctx.companyId, callerRole, canWrite };
 }
 
-export async function loadSaleAmendmentOrThrow(
+export async function loadSaleRevisionOrThrow(
   admin: SupabaseClient,
   saleId: string,
-  amendmentId: string,
+  revisionId: string,
   companyId: string,
-): Promise<DueDateAmendmentRow> {
-  const row = await loadAmendmentOrThrow(admin, amendmentId, companyId);
+): Promise<ContractRevisionRow> {
+  const row = await loadRevisionOrThrow(admin, revisionId, companyId);
   if (row.sale_id !== saleId) {
-    throw new DueDateAmendmentError('Aditivo não encontrado para esta venda.', 'NOT_FOUND', 404);
+    throw new ContractRevisionError('Alteração contratual não encontrada para esta venda.', 'NOT_FOUND', 404);
   }
   return row;
 }
 
-export function dueDateAmendmentErrorResponse(err: unknown, fallback: string): NextResponse {
-  if (err instanceof DueDateAmendmentError) {
+export function contractRevisionErrorResponse(err: unknown, fallback: string): NextResponse {
+  if (err instanceof ContractRevisionError) {
     return NextResponse.json(
-      { success: false, error: err.message, code: err.code },
+      {
+        success: false,
+        error: err.message,
+        code: err.code,
+        ...(err.detail ? { detail: err.detail } : {}),
+      },
       { status: err.status },
     );
   }
@@ -81,6 +88,6 @@ export function dueDateAmendmentErrorResponse(err: unknown, fallback: string): N
   if (err instanceof SaleDocumentError) {
     return NextResponse.json({ success: false, error: err.message }, { status: err.status });
   }
-  console.error('[due-date-amendment]', err);
+  console.error('[contract-revision]', err);
   return NextResponse.json({ success: false, error: fallback }, { status: 500 });
 }

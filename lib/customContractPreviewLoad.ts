@@ -110,6 +110,7 @@ export async function loadCustomPreviewContext(
         .from('contracts')
         .select('id, sale_id, tenant_id, contract_number, forum_city_snapshot, created_at')
         .eq('sale_id', saleId)
+        .order('is_current', { ascending: false, nullsFirst: false })
         .order('created_at', { ascending: false })
         .limit(1)
         .maybeSingle(),

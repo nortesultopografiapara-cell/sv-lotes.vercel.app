@@ -23,10 +23,7 @@ import {
   processStatusBlocksIndividualParty,
   saleSignatureStatusLabel,
 } from '@/lib/saleContractSignatureStatus';
-import {
-  isDueDateAmendmentSaleSignature,
-  isTerminationSaleSignature,
-} from '@/lib/saleContractSignatureDocumentType';
+import { isTerminationSaleSignature } from '@/lib/saleContractSignatureDocumentType';
 import {
   getSaleSignatureByToken,
   isSignatureExpired,
@@ -146,20 +143,6 @@ export async function GET(
   if (pdf) {
     const contractNumber = String(contract.contract_number || '');
     try {
-      if (isDueDateAmendmentSaleSignature(signature)) {
-        const { loadDueDateAmendmentPdfForSign } = await import(
-          '@/lib/saleDueDateAmendment/service'
-        );
-        const { pdf: pdfBytes, documentNumber } = await loadDueDateAmendmentPdfForSign(
-          supabaseAdmin,
-          signature,
-        );
-        return createSaleContractPdfResponse(
-          pdfBytes,
-          download ? 'attachment' : 'inline',
-          documentNumber || contractNumber,
-        );
-      }
       if (isTerminationSaleSignature(signature)) {
         const { loadTerminationPdfForSign } = await import(
           '@/lib/termination-documents/signature'
@@ -201,16 +184,6 @@ export async function GET(
 
       if (!download) {
         try {
-          if (isDueDateAmendmentSaleSignature(signature)) {
-            const { loadFrozenDueDateAmendmentHtmlForSignature } = await import(
-              '@/lib/saleDueDateAmendment/service'
-            );
-            const frozen = await loadFrozenDueDateAmendmentHtmlForSignature(
-              supabaseAdmin,
-              signature,
-            );
-            return createSaleContractHtmlPreviewResponse(frozen.html, frozen.documentNumber);
-          }
           if (isTerminationSaleSignature(signature)) {
             const { loadFrozenTerminationHtmlForSignature } = await import(
               '@/lib/termination-documents/signature'
@@ -318,18 +291,6 @@ export async function GET(
     ).trim() || null;
 
   const isTermination = isTerminationSaleSignature(signature);
-  const isAmendment = isDueDateAmendmentSaleSignature(signature);
-  let amendmentNumber: string | null = null;
-  if (isAmendment) {
-    const { data: amendmentRow } = await supabaseAdmin
-      .from('sale_due_date_amendments')
-      .select('document_number')
-      .eq('signature_id', signature.id)
-      .maybeSingle();
-    amendmentNumber =
-      String((amendmentRow as { document_number?: string } | null)?.document_number || '') ||
-      null;
-  }
   const roleLabel = partyRole
     ? partyRole === 'VENDOR' && isTermination
       ? 'Representante autorizado da vendedora'
@@ -364,17 +325,10 @@ export async function GET(
 
   return NextResponse.json({
     success: true,
-    documentKind: isAmendment
-      ? 'ADITIVO_VENCIMENTOS'
-      : isTermination
-        ? 'TERMO'
-        : 'CONTRATO_VENDA',
-    documentTitle: isAmendment
-      ? 'Termo Aditivo de Alteração de Vencimentos'
-      : isTermination
-        ? 'Termo de Desistência, Rescisão Contratual e Acerto Financeiro'
-        : 'Contrato de Compra e Venda',
-    documentNumber: amendmentNumber,
+    documentKind: isTermination ? 'TERMO' : 'CONTRATO_VENDA',
+    documentTitle: isTermination
+      ? 'Termo de Desistência, Rescisão Contratual e Acerto Financeiro'
+      : 'Contrato de Compra e Venda',
     contract: {
       id: contract.id,
       number: contract.contract_number,

@@ -91,6 +91,7 @@ export async function POST(request: NextRequest) {
         .from('contracts')
         .select('id')
         .eq('sale_id', linkContext.saleId)
+        .order('is_current', { ascending: false, nullsFirst: false })
         .order('created_at', { ascending: false })
         .limit(1);
       contractId = contractRows?.[0]?.id ? String(contractRows[0].id) : null;

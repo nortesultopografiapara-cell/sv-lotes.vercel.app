@@ -11,7 +11,6 @@ import { SaleDocumentsPanel } from '@/components/sales/SaleDocumentsPanel';
 import { BuyerLegalEntityFields } from '@/components/customers/BuyerLegalEntityFields';
 import { SaleChargesPanel } from '@/components/sales/SaleChargesPanel';
 import { SaleCarneCoverPanel } from '@/components/sales/SaleCarneCoverPanel';
-import { DueDateAmendmentPanel } from '@/components/map/DueDateAmendmentPanel';
 import {
   customerToFormValues,
   emptyCustomerFormValues,
@@ -1417,12 +1416,6 @@ export function CustomerLotFormModal({
             />
           ) : (
           <>
-          {isEditMode && saleId ? (
-            <DueDateAmendmentPanel
-              saleId={saleId}
-              disabled={submitting || prefillLoading}
-            />
-          ) : null}
           <form id="customer-lot-form" onSubmit={handleSubmit} className={isSaleFormWorkspaceDesktop ? "sv-sale-workspace-grid" : isReservationWorkspaceDesktop ? "sv-reservation-workspace-grid" : "space-y-6"}>
             <div className={isWorkspaceDesktop ? "sv-sale-workspace-col-client" : "contents"}>
             <div className={isWorkspaceDesktop ? "sv-sale-workspace-card" : "space-y-4"}>

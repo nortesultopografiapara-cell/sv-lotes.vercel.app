@@ -17,12 +17,19 @@ export function getSaleContractBucket(): string {
   return fromEnv || SALE_CONTRACT_STORAGE_BUCKET_DEFAULT;
 }
 
+/**
+ * Versões posteriores do mesmo número de contrato ganham sufixo próprio:
+ * o upload usa upsert e não pode sobrescrever o PDF assinado de outra versão.
+ */
 export function buildSignedSaleContractStoragePath(
   tenantId: string,
   contractNumber: string,
+  version?: unknown,
 ): string {
   const safeName = String(contractNumber || 'contrato').replace(/[^\w-]+/g, '_');
-  return `contracts/sale-signed/${tenantId}/${safeName}.pdf`;
+  const v = Number(version);
+  const suffix = Number.isInteger(v) && v > 1 ? `-v${v}` : '';
+  return `contracts/sale-signed/${tenantId}/${safeName}${suffix}.pdf`;
 }
 
 export function buildPhysicalSaleContractStoragePath(

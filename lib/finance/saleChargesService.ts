@@ -178,6 +178,7 @@ export async function loadSaleContext(
       .from('contracts')
       .select('contract_number, sale_id')
       .eq('sale_id', saleId)
+      .order('is_current', { ascending: false, nullsFirst: false })
       .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle(),

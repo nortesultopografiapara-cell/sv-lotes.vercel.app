@@ -27,7 +27,6 @@ import {
 import {
   canceledOriginalContractBlocksSignature,
   excludeTerminationSignatures,
-  isDueDateAmendmentSaleSignature,
   isTerminationSaleSignature,
 } from '@/lib/saleContractSignatureDocumentType';
 import {
@@ -208,9 +207,10 @@ export async function uploadSignedSaleContractPdf(
   tenantId: string,
   contractNumber: string,
   pdfBytes: Uint8Array,
+  contractVersion?: unknown,
 ): Promise<string> {
   const bucket = await assertSaleContractBucketReady(supabaseAdmin);
-  const storagePath = buildSignedSaleContractStoragePath(tenantId, contractNumber);
+  const storagePath = buildSignedSaleContractStoragePath(tenantId, contractNumber, contractVersion);
   const fileBody = Buffer.from(pdfBytes);
 
   const { error: uploadError } = await supabaseAdmin.storage
@@ -488,7 +488,6 @@ async function mirrorSignatureToContract(
   extra?: Partial<Record<string, unknown>>,
 ): Promise<void> {
   if (isTerminationSaleSignature(signature)) return;
-  if (isDueDateAmendmentSaleSignature(signature)) return;
   const patch: Record<string, unknown> = {
     signature_token: signature.signature_token,
     signature_status: signature.signature_status,
@@ -625,6 +624,17 @@ export async function sendSaleContractForSignature(
 
   assertContractEligibleForSignature(contractRow);
 
+  const revisionService = await import('@/lib/saleContractRevision/service');
+  let contractRevision: Awaited<ReturnType<typeof revisionService.assertContractRevisionSendAllowed>> = null;
+  try {
+    contractRevision = await revisionService.assertContractRevisionSendAllowed(supabaseAdmin, contractRow);
+  } catch (revisionErr) {
+    if (revisionErr instanceof revisionService.ContractRevisionError) {
+      throw new SaleContractSignatureError(revisionErr.message);
+    }
+    throw revisionErr;
+  }
+
   const tenantId = String(contractRow.tenant_id || contractRow.company_id || '');
   if (!tenantId) {
     throw new SaleContractSignatureError('Contrato sem tenant vinculado.');
@@ -699,15 +709,32 @@ export async function sendSaleContractForSignature(
     });
     spouseSignUrl = partyResult.spouseSignUrl;
     parties = partyResult.parties;
+    if (contractRevision) {
+      await revisionService.markContractRevisionSent(supabaseAdmin, contractRevision, {
+        signatureId: String(signature.id),
+        parties,
+      });
+    }
   } catch (partyErr) {
     // Rollback do processo se a validação/criação de parties falhar
+    const rollbackAt = new Date().toISOString();
     await supabaseAdmin
       .from('contract_signatures')
       .update({
         signature_status: 'CANCELLED',
-        updated_at: new Date().toISOString(),
+        updated_at: rollbackAt,
       })
       .eq('id', signature.id);
+    if (contractRevision) {
+      await supabaseAdmin
+        .from('contract_signature_parties')
+        .update({ status: 'CANCELLED', cancelled_at: rollbackAt, updated_at: rollbackAt })
+        .eq('contract_signature_id', signature.id)
+        .in('status', ['PENDING', 'VIEWED']);
+    }
+    if (partyErr instanceof revisionService.ContractRevisionError) {
+      throw new SaleContractSignatureError(partyErr.message);
+    }
     throw partyErr;
   }
 
@@ -852,12 +879,6 @@ export async function signSaleContractElectronically(
       awaitingOtherBuyers: result.awaitingOtherBuyers,
       partyRole: result.party.role,
     };
-  }
-
-  if (isDueDateAmendmentSaleSignature(signature)) {
-    throw new SaleContractSignatureError(
-      'Utilize o link individual enviado a cada participante para assinar o aditivo.',
-    );
   }
 
   if (isSaleSignatureBlocked(signature.signature_status)) {
@@ -1059,11 +1080,14 @@ export async function signSaleContractByVendor(
 
   let signatureRow = signature as ContractSignatureRow;
 
-  if (isDueDateAmendmentSaleSignature(signatureRow)) {
-    const { signDueDateAmendmentAsInternalParty } = await import(
-      '@/lib/saleDueDateAmendment/signing'
+  if (
+    !isTerminationSaleSignature(signatureRow) &&
+    String(signatureRow.signature_status || '').toUpperCase() !== 'SIGNED'
+  ) {
+    const { assertContractRevisionVersionReadyToSign } = await import(
+      '@/lib/saleContractRevision/signatureGate'
     );
-    return signDueDateAmendmentAsInternalParty(supabaseAdmin, signatureRow, input);
+    await assertContractRevisionVersionReadyToSign(supabaseAdmin, signatureRow);
   }
 
   const partiesForVendor = await assertVendorCanSignWithParties(
@@ -1416,6 +1440,7 @@ export async function signSaleContractByVendor(
       tenantId,
       contractNumber,
       pdf,
+      contractRow.version,
     );
   } catch (err) {
     const message =
@@ -1570,6 +1595,11 @@ export async function signSaleContractByVendor(
     });
   }
 
+  const { finalizeContractRevisionAfterSignature } = await import(
+    '@/lib/saleContractRevision/service'
+  );
+  await finalizeContractRevisionAfterSignature(supabaseAdmin, finalSignature);
+
   return { signature: finalSignature, pdfSignedUrl };
 }
 
@@ -1588,14 +1618,6 @@ export async function ensureSignedPdfAfterAllPartiesSigned(
     return persistSignedTerminationPdf(supabaseAdmin, signatureRow);
   }
 
-  if (isDueDateAmendmentSaleSignature(signatureRow)) {
-    const { finalizeSignedDueDateAmendment } = await import(
-      '@/lib/saleDueDateAmendment/service'
-    );
-    const outcome = await finalizeSignedDueDateAmendment(supabaseAdmin, signatureRow.id);
-    return outcome.signedDocumentPath;
-  }
-
   const contractId = String(signatureRow.contract_id || '');
   if (!contractId) return null;
 
@@ -1608,6 +1630,10 @@ export async function ensureSignedPdfAfterAllPartiesSigned(
 
   const contractRow = contract as Record<string, unknown>;
   if (String(contractRow.pdf_signed_url || '').trim()) {
+    const { finalizeContractRevisionAfterSignature } = await import(
+      '@/lib/saleContractRevision/service'
+    );
+    await finalizeContractRevisionAfterSignature(supabaseAdmin, signatureRow);
     return String(contractRow.pdf_signed_url);
   }
 
@@ -1656,6 +1682,7 @@ export async function ensureSignedPdfAfterAllPartiesSigned(
     tenantId,
     contractNumber,
     pdf,
+    contractRow.version,
   );
 
   await supabaseAdmin
@@ -1676,6 +1703,11 @@ export async function ensureSignedPdfAfterAllPartiesSigned(
       updated_at: new Date().toISOString(),
     })
     .eq('id', signatureRow.id);
+
+  const { finalizeContractRevisionAfterSignature } = await import(
+    '@/lib/saleContractRevision/service'
+  );
+  await finalizeContractRevisionAfterSignature(supabaseAdmin, signatureRow);
 
   return pdfSignedUrl;
 }

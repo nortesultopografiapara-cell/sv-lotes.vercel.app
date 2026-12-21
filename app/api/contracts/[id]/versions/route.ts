@@ -55,7 +55,15 @@ export async function GET(
     }
 
     const versions = await listSaleContractVersions(supabase, saleId);
-    return NextResponse.json({ versions, active: versions.find((v) => v.status === 'ativo') });
+    const { loadContractRevisionLabelsForSale } = await import('@/lib/saleContractRevision/service');
+    const revisionLabels = await loadContractRevisionLabelsForSale(supabase, saleId);
+    return NextResponse.json({
+      versions,
+      active:
+        versions.find((v) => v.is_current === true) ||
+        versions.find((v) => v.status === 'ativo' && !revisionLabels[v.id]),
+      revisionLabels,
+    });
   } catch (e: unknown) {
     const { id: receivedId } = await params;
     if (e instanceof ContractNotFoundError) {

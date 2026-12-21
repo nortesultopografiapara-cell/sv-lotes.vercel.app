@@ -316,6 +316,7 @@ export async function loadSaleEditContext(
     .select('id, contract_number, status, needs_regenerar')
     .eq('sale_id', saleId)
     .in('status', ['ativo', 'active', 'assinado'])
+    .order('is_current', { ascending: false, nullsFirst: false })
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle();

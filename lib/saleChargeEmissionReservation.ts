@@ -27,10 +27,10 @@ export async function reserveSaleChargeEmission(
     ownerToken?: string;
   },
 ): Promise<{ reservationId: string; ownerToken: string; reused: boolean }> {
-  const { dueDateAmendmentChargeBlockReason } = await import('@/lib/saleDueDateAmendment/service');
-  const amendmentBlock = await dueDateAmendmentChargeBlockReason(admin, input.saleId);
-  if (amendmentBlock) {
-    throw new SaleChargeEmissionReservationError(amendmentBlock, 'DUE_DATE_AMENDMENT_PENDING');
+  const { contractRevisionChargeBlockReason } = await import('@/lib/saleContractRevision/service');
+  const revisionBlock = await contractRevisionChargeBlockReason(admin, input.saleId);
+  if (revisionBlock) {
+    throw new SaleChargeEmissionReservationError(revisionBlock, 'CONTRACT_REVISION_PENDING');
   }
   const ownerToken = String(input.ownerToken || randomUUID());
   const { data, error } = await admin.rpc('reserve_sale_charge_emission', {
@@ -52,11 +52,11 @@ export async function reserveSaleChargeEmission(
         'MIGRATION_REQUIRED',
       );
     }
-    const amendmentRaised = /DUE_DATE_AMENDMENT_PENDING:\s*/.exec(error.message || '');
-    if (amendmentRaised) {
+    const revisionRaised = /CONTRACT_REVISION_PENDING:\s*/.exec(error.message || '');
+    if (revisionRaised) {
       throw new SaleChargeEmissionReservationError(
-        (error.message || '').slice(amendmentRaised.index + amendmentRaised[0].length),
-        'DUE_DATE_AMENDMENT_PENDING',
+        (error.message || '').slice(revisionRaised.index + revisionRaised[0].length),
+        'CONTRACT_REVISION_PENDING',
       );
     }
     throw new SaleChargeEmissionReservationError(
