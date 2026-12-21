@@ -1568,7 +1568,7 @@ export default function FinancePage() {
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
     const companyName = tenantData ? (tenantData.razao_social || tenantData.name).toUpperCase() : 'EMPRESA';
-    doc.text(doc.splitTextToSize(companyName, 388 - companyX)[0], companyX, headerY);
+    doc.text(doc.splitTextToSize(companyName, 350 - companyX)[0], companyX, headerY);
 
     if (tenantData?.cnpj) {
        doc.setFontSize(9);
@@ -1580,7 +1580,7 @@ export default function FinancePage() {
     doc.setFontSize(16);
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(0);
-    doc.text('CARNÊ DE PAGAMENTO', 400, headerY);
+    doc.text('CARNÊ DE PAGAMENTO', 555, headerY, { align: 'right' });
 
     doc.setDrawColor(200);
     doc.setLineWidth(1);
@@ -2466,7 +2466,7 @@ export default function FinancePage() {
               
               autoTable(doc, {
                   startY: yOffset + 6,
-                  head: [['Data', 'Projeto/Loteamento', 'Tipo', 'Categoria', 'Cliente', 'Corretor', 'Contrato', 'Quadra', 'Lote', 'Descrição', 'Valor', 'Status']],
+                  head: [['Data', 'Projeto/\nLoteamento', 'Tipo', 'Categoria', 'Cliente', 'Corretor', 'Contrato', 'Quadra', 'Lote', 'Descrição', 'Valor', 'Status']],
                   body: tableBody,
                   styles: { fontSize: 8, overflow: 'linebreak', cellWidth: 'auto' },
                   margin: { top: 14, left: 14, right: 14, bottom: 18 },
@@ -2475,7 +2475,7 @@ export default function FinancePage() {
                       6: { cellWidth: 'wrap' }, // Contrato
                       9: { cellWidth: 35 }, // Descrição
                       4: { cellWidth: 25 }, // Cliente
-                      1: { cellWidth: 20 }, // Projeto
+                      1: { cellWidth: 22 }, // Projeto
                       10: { cellWidth: 'wrap', halign: 'right' }, // Valor
                       11: { cellWidth: 'wrap' } // Status
                   },
