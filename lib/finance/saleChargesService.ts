@@ -47,6 +47,7 @@ import {
 import {
   asaasCompanyEnrichPaymentArtifacts,
   asaasCompanyFetchCommercialInfo,
+  asaasRateLimitRetryAfterMs,
 } from '@/lib/finance/asaasCompanyClient';
 import { isOfficialDigitableLine } from '@/lib/finance/asaasCompanyLateFees';
 import {
@@ -80,6 +81,8 @@ export type GenerateMissingSaleChargesResult = {
   awaitingConfirmation: number;
   /** Lote encerrado antes do limite para não estourar o tempo da função. */
   stoppedByTimeBudget: boolean;
+  /** Asaas respondeu HTTP 429: lote interrompido; retomar depois da espera. */
+  rateLimited: { retryAfterMs: number } | null;
   progressDone: number;
   progressTotal: number;
 };
@@ -93,11 +96,14 @@ export type SaleChargesRecoveryResult = {
   linked: number;
   released: number;
   settling: number;
+  divergent: number;
+  divergentMessages: string[];
   lookupFailed: number;
   inFlight: number;
   errors: number;
   notProcessed: number;
   retryAfterMs: number | null;
+  rateLimitedRetryAfterMs: number | null;
 };
 
 export async function loadSaleScopedInstallments(
@@ -488,6 +494,7 @@ export async function generateMissingSaleChargesBatch(
   let skipped = 0;
   let processed = 0;
   let stoppedByTimeBudget = false;
+  let rateLimited: { retryAfterMs: number } | null = null;
   const errors: Array<{ installmentId: string; message: string }> = [];
 
   if (providerInfo.provider === 'C6') {
@@ -549,6 +556,15 @@ export async function generateMissingSaleChargesBatch(
         if (err instanceof CompanyAsaasIntegrationInactiveError) {
           throw err;
         }
+        const retryAfterMs = asaasRateLimitRetryAfterMs(err);
+        if (retryAfterMs != null) {
+          rateLimited = { retryAfterMs };
+          errors.push({
+            installmentId,
+            message: `Asaas limitou as requisições (HTTP 429). Aguarde ${Math.ceil(retryAfterMs / 1000)} s e gere novamente.`,
+          });
+          break;
+        }
         const message =
           err instanceof CompanyAsaasCustomerDocumentMissingError
             ? err.message
@@ -581,6 +597,7 @@ export async function generateMissingSaleChargesBatch(
         remaining_missing: after.chargesMissing,
         awaiting_confirmation: after.chargesAwaitingConfirmation,
         stopped_by_time_budget: stoppedByTimeBudget,
+        rate_limited: rateLimited,
       }),
     });
   } catch (auditErr) {
@@ -599,6 +616,7 @@ export async function generateMissingSaleChargesBatch(
     remainingMissing: after.chargesMissing,
     awaitingConfirmation: after.chargesAwaitingConfirmation,
     stoppedByTimeBudget,
+    rateLimited,
     progressDone: after.chargesGenerated,
     progressTotal: Math.max(progressTotal, after.eligibleInstallments),
   };
@@ -623,15 +641,21 @@ export async function recoverPendingSaleChargeAttempts(
     linked: 0,
     released: 0,
     settling: 0,
+    divergent: 0,
+    divergentMessages: [],
     lookupFailed: 0,
     inFlight: 0,
     errors: 0,
     notProcessed: 0,
     retryAfterMs: null,
+    rateLimitedRetryAfterMs: null,
   };
   const startedAt = deps.now();
   for (const installmentId of pending) {
-    if (deps.now() - startedAt > SALE_CHARGES_RECOVERY_TIME_BUDGET_MS) {
+    if (
+      result.rateLimitedRetryAfterMs != null ||
+      deps.now() - startedAt > SALE_CHARGES_RECOVERY_TIME_BUDGET_MS
+    ) {
       result.notProcessed += 1;
       continue;
     }
@@ -642,6 +666,7 @@ export async function recoverPendingSaleChargeAttempts(
       if (!(err instanceof CompanyAsaasChargeRecoveryPendingError)) {
         console.warn('[sale-charges] recovery', installmentId, err instanceof Error ? err.message : err);
         result.errors += 1;
+        result.rateLimitedRetryAfterMs = asaasRateLimitRetryAfterMs(err);
         continue;
       }
       const outcome = err.outcome;
@@ -649,8 +674,13 @@ export async function recoverPendingSaleChargeAttempts(
       else if (outcome.kind === 'settling') {
         result.settling += 1;
         result.retryAfterMs = Math.max(result.retryAfterMs ?? 0, outcome.retryAfterMs);
-      } else if (outcome.kind === 'lookup_failed') result.lookupFailed += 1;
-      else result.inFlight += 1;
+      } else if (outcome.kind === 'divergent') {
+        result.divergent += 1;
+        result.divergentMessages.push(outcome.reason);
+      } else if (outcome.kind === 'lookup_failed') {
+        result.lookupFailed += 1;
+        result.rateLimitedRetryAfterMs = asaasRateLimitRetryAfterMs(outcome.error);
+      } else result.inFlight += 1;
     }
   }
   return result;

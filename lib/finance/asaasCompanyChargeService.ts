@@ -15,14 +15,18 @@ import {
   asaasCompanyCancelPayment,
   asaasCompanyCreatePayment,
   asaasCompanyEnrichPaymentArtifacts,
-  asaasCompanyFindActivePaymentByExternalReference,
   asaasCompanyFindOrCreateCustomer,
+  asaasCompanyGetCustomerDocument,
+  asaasCompanyListPaymentsByExternalReference,
+  isActiveAsaasPaymentStatus,
 } from './asaasCompanyClient';
 import {
+  AsaasChargeDivergentError,
   recoverAsaasChargeAttempt,
   runGuardedAsaasCreate,
   type AsaasAttemptRecoveryOutcome,
 } from './asaasChargeAttempt';
+import { selectAsaasPaymentForInstallment } from './asaasChargeMatch';
 import { createSupabaseAsaasChargeAttemptPorts } from './companyAsaasChargeAttemptStore';
 import {
   completeSaleChargeEmission,
@@ -428,14 +432,29 @@ async function createCompanyChargeWithBillingType(
     projectId: installment.project_id || null,
     scheduleGroup: installment.schedule_group || null,
   });
+  // A consulta usa a chave da conta recebedora da parcela: cobrança de outra conta não aparece.
   const findRemote = async () => {
-    const found = await asaasCompanyFindActivePaymentByExternalReference(
+    const payments = await asaasCompanyListPaymentsByExternalReference(
       apiKey,
       environment,
       input.installmentId,
     );
-    const paymentId = String(found?.id || '').trim();
-    return paymentId ? { id: paymentId } : null;
+    const selection = selectAsaasPaymentForInstallment(
+      payments,
+      { value: amount, dueDate },
+      isActiveAsaasPaymentStatus,
+    );
+    if (selection.kind === 'none') return null;
+    if (selection.kind === 'divergent') throw new AsaasChargeDivergentError(selection.reason);
+    const paymentId = String(selection.payment.id || '').trim();
+    const customerId = String(selection.payment.customer || '').trim();
+    if (!customerId) throw new Error('Asaas não informou o cliente da cobrança encontrada.');
+    const remoteDocument = await asaasCompanyGetCustomerDocument(apiKey, environment, customerId);
+    if (!remoteDocument) throw new Error('Asaas não informou o CPF/CNPJ do cliente da cobrança encontrada.');
+    if (remoteDocument !== payerDocument.replace(/\D/g, '')) {
+      throw new AsaasChargeDivergentError(`cobrança ${paymentId} pertence a outro cliente (CPF/CNPJ diferente)`);
+    }
+    return { id: paymentId };
   };
 
   let guarded: { kind: 'created' | 'reused'; asaasPaymentId: string; result: Awaited<ReturnType<typeof asaasCompanyCreatePayment>> | null };
@@ -466,7 +485,7 @@ async function createCompanyChargeWithBillingType(
     guarded = await runGuardedAsaasCreate({
       ...attemptPorts,
       findRemote,
-      createRemote: async () => {
+      createRemote: async ({ recordRemoteId }) => {
         const customerId = await asaasCompanyFindOrCreateCustomer(apiKey, environment, {
           name: customerName,
           cpfCnpj: payerDocument,
@@ -481,7 +500,7 @@ async function createCompanyChargeWithBillingType(
           description,
           externalReference: input.installmentId,
           split: preparedSplit.remoteSplits.length ? preparedSplit.remoteSplits : undefined,
-        });
+        }, { onPaymentCreated: recordRemoteId });
         return { id: String(created.payment.id || ''), result: created };
       },
     });

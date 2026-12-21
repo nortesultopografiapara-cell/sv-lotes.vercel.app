@@ -599,6 +599,7 @@ export function SaleChargesPanel({ saleId, disabled = false }: SaleChargesPanelP
     let totalCreated = 0;
     let totalErrors: Array<{ installmentId: string; message: string }> = [];
     let attempted = 0;
+    let rateLimitedSeconds = 0;
 
     try {
       while (batches.length > 0) {
@@ -632,6 +633,7 @@ export function SaleChargesPanel({ saleId, disabled = false }: SaleChargesPanelP
         const data = (await res.json().catch(() => ({}))) as GenerateResult & {
           error?: string;
           requested?: number;
+          rateLimited?: { retryAfterMs: number } | null;
         };
         if (!res.ok) {
           throw new Error(
@@ -652,6 +654,10 @@ export function SaleChargesPanel({ saleId, disabled = false }: SaleChargesPanelP
         });
         setLastErrors(totalErrors);
 
+        if (data.rateLimited) {
+          rateLimitedSeconds = Math.max(1, Math.ceil(Number(data.rateLimited.retryAfterMs || 60_000) / 1000));
+          break;
+        }
         if ((data.errors || []).length > 0 && data.created === 0 && data.reused === 0) {
           // Lote inteiro falhou — evita loop infinito na mesma ação.
           break;
@@ -663,7 +669,10 @@ export function SaleChargesPanel({ saleId, disabled = false }: SaleChargesPanelP
       await loadSummary();
       const errCount = totalErrors.length;
       setInfo(
-        errCount > 0
+        rateLimitedSeconds > 0
+          ? `${totalCreated} cobrança(s) emitida(s) e preservada(s). O Asaas limitou temporariamente as requisições (HTTP 429). ` +
+              `Aguarde ${rateLimitedSeconds} s e clique em "Gerar cobranças faltantes" para continuar; boletos já emitidos não serão repetidos.`
+          : errCount > 0
           ? `${totalCreated} cobrança(s) emitida(s) de ${quantity} solicitada(s). ${errCount} parcela(s) sem confirmação ou com erro, listadas abaixo. ` +
               'Clique em "Atualizar situação das cobranças" para conferir essas parcelas no banco antes de gerar novamente.'
           : `${totalCreated} cobrança(s) gerada(s) com sucesso (solicitado: ${quantity}).`,
@@ -766,11 +775,14 @@ export function SaleChargesPanel({ saleId, disabled = false }: SaleChargesPanelP
             linked: number;
             released: number;
             settling: number;
+            divergent?: number;
+            divergentMessages?: string[];
             lookupFailed: number;
             inFlight: number;
             errors: number;
             notProcessed: number;
             retryAfterMs: number | null;
+            rateLimitedRetryAfterMs?: number | null;
           }
         | null
         | undefined;
@@ -791,9 +803,18 @@ export function SaleChargesPanel({ saleId, disabled = false }: SaleChargesPanelP
             `${waiting} ainda em período de segurança; atualize novamente em cerca de ${minutes} minuto(s).`,
           );
         }
-        if (recovery.lookupFailed + recovery.errors + recovery.notProcessed > 0) {
+        if ((recovery.divergent ?? 0) > 0) {
           parts.push(
-            `${recovery.lookupFailed + recovery.errors + recovery.notProcessed} não puderam ser consultadas agora e continuam bloqueadas; atualize novamente.`,
+            `${recovery.divergent} com cobrança no Asaas divergente da parcela; continuam bloqueadas, sem vínculo nem nova emissão. ` +
+              `Confira no Asaas: ${(recovery.divergentMessages ?? []).join(' | ')}`,
+          );
+        }
+        if (recovery.lookupFailed + recovery.errors + recovery.notProcessed > 0) {
+          const wait = recovery.rateLimitedRetryAfterMs
+            ? ` O Asaas limitou as requisições (HTTP 429); aguarde ${Math.ceil(recovery.rateLimitedRetryAfterMs / 1000)} s.`
+            : '';
+          parts.push(
+            `${recovery.lookupFailed + recovery.errors + recovery.notProcessed} não puderam ser consultadas agora e continuam bloqueadas; atualize novamente.${wait}`,
           );
         }
         setInfo(parts.filter(Boolean).join(' '));

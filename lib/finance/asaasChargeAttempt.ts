@@ -64,8 +64,17 @@ export type GuardedAsaasCreatePorts<T> = {
   markFailed: (ownerToken: string, message: string) => Promise<void>;
   markCompleted: (ownerToken: string, asaasPaymentId: string) => Promise<void>;
   findRemote: () => Promise<{ id: string } | null>;
-  createRemote: () => Promise<{ id: string; result: T }>;
+  /** recordRemoteId deve ser chamado assim que o Asaas devolver o id, antes de consultas posteriores. */
+  createRemote: (ctx: { recordRemoteId: (id: string) => Promise<void> }) => Promise<{ id: string; result: T }>;
 };
+
+/** Cobrança encontrada pela referência, mas incompatível com a parcela. Nunca vincula nem libera. */
+export class AsaasChargeDivergentError extends Error {
+  constructor(reason: string) {
+    super(`Cobrança encontrada no Asaas com dados divergentes: ${reason}. Nada foi vinculado nem emitido; confira no Asaas.`);
+    this.name = 'AsaasChargeDivergentError';
+  }
+}
 
 export class AsaasChargeAttemptInFlightError extends Error {
   constructor() {
@@ -75,8 +84,11 @@ export class AsaasChargeAttemptInFlightError extends Error {
 }
 
 export class AsaasChargeAttemptInconclusiveError extends Error {
-  constructor() {
-    super('A resposta do Asaas não chegou. Nenhuma segunda cobrança será criada até a consulta pela referência confirmar o resultado.');
+  constructor(cause?: unknown) {
+    super(
+      'A resposta do Asaas não chegou. Nenhuma segunda cobrança será criada até a consulta pela referência confirmar o resultado.',
+      cause === undefined ? undefined : { cause },
+    );
     this.name = 'AsaasChargeAttemptInconclusiveError';
   }
 }
@@ -146,37 +158,46 @@ export async function runGuardedAsaasCreate<T>(
   if (!(await ports.confirmOwner(ownerToken))) throw new AsaasChargeAttemptInFlightError();
   await ports.markUnknown(ownerToken);
 
+  let recordedId = '';
   try {
-    const created = await ports.createRemote();
+    const created = await ports.createRemote({
+      recordRemoteId: async (id) => {
+        recordedId = String(id || '').trim();
+        if (recordedId) await ports.markCompleted(ownerToken, recordedId);
+      },
+    });
     const paymentId = String(created.id || '').trim();
     if (!paymentId) throw new Error('Asaas Company não retornou payment id.');
     await ports.markCompleted(ownerToken, paymentId);
     return { kind: 'created', asaasPaymentId: paymentId, result: created.result };
   } catch (error) {
+    // Cobrança já criada e registrada: a falha foi depois do POST (boleto/Pix). Vincula sem nova consulta.
+    if (recordedId) return { kind: 'reused', asaasPaymentId: recordedId, result: null };
     let recovered: { id: string } | null = null;
-    let lookupFailed = false;
+    let lookupError: unknown = null;
     try {
       recovered = await ports.findRemote();
-    } catch {
-      lookupFailed = true;
+    } catch (err) {
+      lookupError = err;
     }
     if (recovered?.id) {
       await ports.markCompleted(ownerToken, recovered.id);
       return { kind: 'reused', asaasPaymentId: recovered.id, result: null };
     }
-    if (!lookupFailed && !isInconclusiveAsaasCreateError(error)) {
+    if (!lookupError && !isInconclusiveAsaasCreateError(error)) {
       await ports.markFailed(ownerToken, error instanceof Error ? error.message : 'falha na criação');
       throw error;
     }
-    throw new AsaasChargeAttemptInconclusiveError();
+    throw new AsaasChargeAttemptInconclusiveError(lookupError ?? error);
   }
 }
 
 /**
  * Espera depois do fim da reserva antes de aceitar "não encontrada" como ausência.
- * Reserva (180 s) + espera (150 s) supera a duração máxima da função de emissão (300 s).
+ * markUnknown renova a reserva no instante do POST, então a liberação só ocorre
+ * 180 s + 15 min depois do envio: muito acima do limite do POST (60 s) e da função (300 s).
  */
-export const ASAAS_CHARGE_ATTEMPT_SETTLE_MS = 150_000;
+export const ASAAS_CHARGE_ATTEMPT_SETTLE_MS = 15 * 60_000;
 
 export const ASAAS_CHARGE_ABSENCE_CONFIRMED_MESSAGE =
   'Consulta ao Asaas pela referência confirmou que a cobrança não foi criada. Nova emissão liberada.';
@@ -190,7 +211,8 @@ export type AsaasAttemptRecoveryOutcome =
   | { kind: 'linked'; asaasPaymentId: string }
   | { kind: 'absent_confirmed' }
   | { kind: 'settling'; retryAfterMs: number }
-  | { kind: 'lookup_failed' }
+  | { kind: 'divergent'; reason: string }
+  | { kind: 'lookup_failed'; error: unknown }
   | { kind: 'in_flight' }
   | { kind: 'not_pending' };
 
@@ -213,21 +235,25 @@ export async function recoverAsaasChargeAttempt(
 ): Promise<AsaasAttemptRecoveryOutcome> {
   const existing = await ports.loadAttempt();
   if (!existing || existing.status === 'failed') return { kind: 'not_pending' };
-  if (existing.status === 'completed' && existing.asaasPaymentId) {
-    return { kind: 'linked', asaasPaymentId: existing.asaasPaymentId };
-  }
   const nowMs = ports.now();
   if (existing.status === 'reserved' && existing.leaseUntilMs > nowMs) return { kind: 'in_flight' };
 
   let found: { id: string } | null;
   try {
     found = await ports.findRemote();
-  } catch {
-    return { kind: 'lookup_failed' };
+  } catch (error) {
+    if (error instanceof AsaasChargeDivergentError) return { kind: 'divergent', reason: error.message };
+    return { kind: 'lookup_failed', error };
   }
   if (found?.id) {
     await ports.markCompleted(existing.ownerToken, found.id);
     return { kind: 'linked', asaasPaymentId: found.id };
+  }
+  if (existing.status === 'completed' && existing.asaasPaymentId) {
+    return {
+      kind: 'divergent',
+      reason: `a cobrança ${existing.asaasPaymentId} registrada para esta parcela não está mais ativa no Asaas`,
+    };
   }
 
   const settleAt = existing.leaseUntilMs + ASAAS_CHARGE_ATTEMPT_SETTLE_MS;
@@ -242,7 +268,8 @@ async function findRemoteWithoutPost<T>(
 ): Promise<{ id: string } | null> {
   try {
     return await ports.findRemote();
-  } catch {
-    throw new AsaasChargeAttemptInconclusiveError();
+  } catch (error) {
+    if (error instanceof AsaasChargeDivergentError) throw error;
+    throw new AsaasChargeAttemptInconclusiveError(error);
   }
 }

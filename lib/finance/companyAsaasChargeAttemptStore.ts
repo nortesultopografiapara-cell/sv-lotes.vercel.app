@@ -137,7 +137,11 @@ export function createSupabaseAsaasChargeAttemptPorts<T>(
     markUnknown: async (ownerToken) => {
       const { error } = await admin
         .from(TABLE)
-        .update({ status: 'unknown', updated_at: new Date().toISOString() })
+        .update({
+          status: 'unknown',
+          lease_until: new Date(Date.now() + ASAAS_CHARGE_ATTEMPT_LEASE_MS).toISOString(),
+          updated_at: new Date().toISOString(),
+        })
         .eq('company_id', input.companyId)
         .eq('installment_id', input.installmentId)
         .eq('owner_token', ownerToken);

@@ -9,6 +9,7 @@ import {
   ASAAS_CHARGE_ATTEMPT_LEASE_MS,
   ASAAS_CHARGE_ATTEMPT_SETTLE_MS,
   AsaasChargeAttemptInconclusiveError,
+  AsaasChargeDivergentError,
   AsaasChargeAttemptInFlightError,
   isAsaasChargeAttemptPending,
   isInconclusiveAsaasCreateError,
@@ -18,7 +19,16 @@ import {
   type AsaasChargeAttemptRow,
   type GuardedAsaasCreatePorts,
 } from '../lib/finance/asaasChargeAttempt';
-import { asaasCompanyFetch, ASAAS_COMPANY_HTTP_TIMEOUT_MS } from '../lib/finance/asaasCompanyClient';
+import {
+  ASAAS_COMPANY_HTTP_READ_TIMEOUT_MS,
+  ASAAS_COMPANY_HTTP_WRITE_TIMEOUT_MS,
+  AsaasCompanyHttpError,
+  asaasCompanyFetch,
+  asaasRateLimitRetryAfterMs,
+  isActiveAsaasPaymentStatus,
+  parseRetryAfterMs,
+} from '../lib/finance/asaasCompanyClient';
+import { selectAsaasPaymentForInstallment } from '../lib/finance/asaasChargeMatch';
 import {
   buildSaleChargesSummaryFromRows,
   type SaleChargeInstallmentRow,
@@ -52,25 +62,30 @@ class MemoryAttempts {
 
 /** Asaas falso: cobranças por (conta, externalReference). */
 class FakeAsaas {
-  payments = new Map<string, { id: string; account: string }>();
+  payments = new Map<string, { id: string; account: string; visibleAt?: number }>();
   creates = 0;
   seq = 0;
   nextCreate: 'ok' | 'lost_request' | 'lost_response' = 'ok';
   lookupFails = false;
+  /** Atraso entre criar e aparecer na listagem por referência. */
+  visibilityDelayMs = 0;
+  clock: Clock | null = null;
   find(account: string, ref: string) {
     if (this.lookupFails) throw new Error('fetch failed');
     const p = this.payments.get(`${account}:${ref}`);
+    if (p && p.visibleAt != null && this.clock && this.clock.t < p.visibleAt) return null;
     return p ? { id: p.id } : null;
   }
   create(account: string, ref: string) {
     const mode = this.nextCreate;
     this.nextCreate = 'ok';
-    if (mode === 'lost_request') throw new Error('Asaas Company timeout após 20s');
+    if (mode === 'lost_request') throw new Error('Asaas Company timeout após 60s (POST)');
     this.creates += 1;
     this.seq += 1;
     const id = `pay_${this.seq}`;
-    this.payments.set(`${account}:${ref}`, { id, account });
-    if (mode === 'lost_response') throw new Error('Asaas Company timeout após 20s');
+    const visibleAt = this.clock ? this.clock.t + this.visibilityDelayMs : undefined;
+    this.payments.set(`${account}:${ref}`, { id, account, visibleAt });
+    if (mode === 'lost_response') throw new Error('Asaas Company timeout após 60s (POST)');
     return { id };
   }
 }
@@ -114,7 +129,9 @@ function ports(
     },
     markUnknown: async (ownerToken) => {
       const r = db.rows.get(key);
-      if (r && r.ownerToken === ownerToken) db.rows.set(key, { ...r, status: 'unknown' });
+      if (r && r.ownerToken === ownerToken) {
+        db.rows.set(key, { ...r, status: 'unknown', leaseUntilMs: clock.t + ASAAS_CHARGE_ATTEMPT_LEASE_MS });
+      }
     },
     markFailed: async (ownerToken) => {
       const r = db.rows.get(key);
@@ -470,7 +487,35 @@ async function main() {
       });
       assert(sawSignal, 'L: requisição tem limite de tempo');
       assert(timeoutMsg.includes('timeout') && isInconclusiveAsaasCreateError(new Error(timeoutMsg)), 'L: timeout inconclusivo');
-      assert(ASAAS_COMPANY_HTTP_TIMEOUT_MS === 20_000, 'L: limite de 20 s');
+      assert(timeoutMsg.includes('30s (GET)'), `L: leitura com 30 s (${timeoutMsg})`);
+      let postTimeout = '';
+      await asaasCompanyFetch('k', 'SANDBOX', '/payments', { method: 'POST', body: '{}' }).catch((e: Error) => {
+        postTimeout = e.message;
+      });
+      assert(postTimeout.includes('60s (POST)'), `L: escrita com 60 s (${postTimeout})`);
+      assert(
+        ASAAS_COMPANY_HTTP_READ_TIMEOUT_MS === 30_000 && ASAAS_COMPANY_HTTP_WRITE_TIMEOUT_MS === 60_000,
+        'L: limites de leitura e escrita',
+      );
+      assert(40_000 + 30_000 + 30_000 + 60_000 + 60_000 < 300_000, 'L: POST termina antes do limite da função');
+
+      globalThis.fetch = (async () =>
+        new Response(JSON.stringify({ errors: [{ description: 'Too many requests' }] }), {
+          status: 429,
+          headers: { 'Retry-After': '42' },
+        })) as typeof fetch;
+      let err429: unknown = null;
+      await asaasCompanyFetch('k', 'SANDBOX', '/payments').catch((e) => {
+        err429 = e;
+      });
+      assert(err429 instanceof AsaasCompanyHttpError && err429.status === 429, 'L: 429 com status');
+      assert(asaasRateLimitRetryAfterMs(err429) === 42_000, 'L: Retry-After respeitado');
+      assert(
+        asaasRateLimitRetryAfterMs(new AsaasChargeAttemptInconclusiveError(err429)) === 42_000,
+        'L: 429 reconhecido mesmo dentro de resultado inconclusivo',
+      );
+      assert(!isInconclusiveAsaasCreateError(err429), 'L: 429 não é inconclusivo (Asaas recusou antes de processar)');
+      assert(parseRetryAfterMs(null) === null && parseRetryAfterMs('5') === 5000, 'L: Retry-After em segundos');
 
       globalThis.fetch = (async () =>
         new Response(JSON.stringify({ errors: [{ description: 'Erro interno' }] }), { status: 503 })) as typeof fetch;
@@ -504,6 +549,108 @@ async function main() {
       ASAAS_CHARGE_ATTEMPT_LEASE_MS + ASAAS_CHARGE_ATTEMPT_SETTLE_MS > 300_000,
       'L: reserva + espera maior que a duração máxima da função',
     );
+  });
+
+  await scenario('M janela de segurança contada a partir do POST, inclusive com atraso de consulta', async () => {
+    const db = new MemoryAttempts();
+    const asaas = new FakeAsaas();
+    const clock = { t: 9_000_000 };
+    const p = ports(db, asaas, clock, COMPANY_A, 'inst-m');
+    const key = db.key(COMPANY_A, 'inst-m');
+    db.rows.set(key, { status: 'reserved', ownerToken: 'o1', leaseUntilMs: clock.t + ASAAS_CHARGE_ATTEMPT_LEASE_MS, asaasPaymentId: null, idempotencyKey: '' });
+    const reservedAt = clock.t;
+    clock.t += 170_000;
+    const postAt = clock.t;
+    await p.markUnknown('o1');
+    clock.t = reservedAt + ASAAS_CHARGE_ATTEMPT_LEASE_MS + ASAAS_CHARGE_ATTEMPT_SETTLE_MS + 1_000;
+    const byOldAnchor = await recoverAsaasChargeAttempt(p);
+    assert(byOldAnchor.kind === 'settling', `M: não libera pela reserva antiga (${byOldAnchor.kind})`);
+    clock.t = postAt + ASAAS_CHARGE_ATTEMPT_LEASE_MS + ASAAS_CHARGE_ATTEMPT_SETTLE_MS + 1_000;
+    const released = await recoverAsaasChargeAttempt(p);
+    assert(released.kind === 'absent_confirmed', 'M: libera só depois de reserva + espera contadas do POST');
+    assert(ASAAS_CHARGE_ATTEMPT_LEASE_MS + ASAAS_CHARGE_ATTEMPT_SETTLE_MS >= 18 * 60_000, 'M: janela ≥ 18 min após o POST');
+
+    const db2 = new MemoryAttempts();
+    const slow = new FakeAsaas();
+    const clock2 = { t: 10_000_000 };
+    slow.clock = clock2;
+    slow.visibilityDelayMs = 10 * 60_000;
+    const p2 = ports(db2, slow, clock2, COMPANY_A, 'inst-m2');
+    slow.nextCreate = 'lost_response';
+    await expectReject(runGuardedAsaasCreate(p2), AsaasChargeAttemptInconclusiveError, 'M2');
+    clock2.t += 5 * 60_000;
+    const notYet = await recoverAsaasChargeAttempt(p2);
+    assert(notYet.kind === 'settling', 'M: cobrança ainda invisível não libera nova emissão');
+    await expectReject(runGuardedAsaasCreate(p2), AsaasChargeAttemptInconclusiveError, 'M: geração segue bloqueada');
+    clock2.t += 6 * 60_000;
+    const linked = await recoverAsaasChargeAttempt(p2);
+    assert(linked.kind === 'linked' && slow.creates === 1, 'M: aparece depois e é vinculada, sem segunda emissão');
+  });
+
+  await scenario('N cobrança divergente permanece bloqueada', async () => {
+    const pick = (payments: Array<Record<string, unknown>>) =>
+      selectAsaasPaymentForInstallment(payments, { value: 500, dueDate: '2028-08-10' }, isActiveAsaasPaymentStatus);
+    const ok = { id: 'p1', status: 'PENDING', value: 500, dueDate: '2028-08-10', customer: 'c1' };
+    assert(pick([]).kind === 'none', 'N: nenhuma');
+    assert(pick([ok]).kind === 'match', 'N: compatível');
+    assert(pick([{ ...ok, value: 450 }]).kind === 'divergent', 'N: valor diferente');
+    assert(pick([{ ...ok, dueDate: '2028-09-10' }]).kind === 'divergent', 'N: vencimento diferente');
+    assert(pick([ok, { ...ok, id: 'p2' }]).kind === 'divergent', 'N: duas ativas');
+    assert(pick([{ ...ok, status: 'REFUNDED' }]).kind === 'divergent', 'N: só cobrança inativa');
+
+    const db = new MemoryAttempts();
+    const asaas = new FakeAsaas();
+    const clock = { t: 11_000_000 };
+    const p = ports(db, asaas, clock, COMPANY_A, 'inst-n');
+    db.rows.set(db.key(COMPANY_A, 'inst-n'), { status: 'unknown', ownerToken: 'x', leaseUntilMs: clock.t - AFTER_SETTLE, asaasPaymentId: null, idempotencyKey: '' });
+    p.findRemote = async () => {
+      throw new AsaasChargeDivergentError('cobrança pertence a outro cliente');
+    };
+    const out = await recoverAsaasChargeAttempt(p);
+    assert(out.kind === 'divergent', 'N: recuperação não vincula nem libera');
+    assert(db.rows.get(db.key(COMPANY_A, 'inst-n'))?.status === 'unknown', 'N: segue bloqueada');
+    await expectReject(runGuardedAsaasCreate(p), AsaasChargeDivergentError, 'N: geração recusa com motivo');
+    assert(asaas.creates === 0, 'N: nenhuma emissão');
+
+    const db2 = new MemoryAttempts();
+    db2.rows.set(db2.key(COMPANY_A, 'inst-n2'), { status: 'completed', ownerToken: 'x', leaseUntilMs: 0, asaasPaymentId: 'pay_sumida', idempotencyKey: '' });
+    const gone = await recoverAsaasChargeAttempt(ports(db2, asaas, clock, COMPANY_A, 'inst-n2'));
+    assert(gone.kind === 'divergent', 'N: cobrança registrada que sumiu do Asaas não libera nova emissão');
+
+    const service = readFileSync(resolve('lib/finance/asaasCompanyChargeService.ts'), 'utf8');
+    assert(service.includes('pertence a outro cliente (CPF/CNPJ diferente)'), 'N: cliente conferido pelo CPF/CNPJ');
+    assert(service.includes('selectAsaasPaymentForInstallment('), 'N: valor e vencimento conferidos');
+  });
+
+  await scenario('O id registrado assim que o POST responde', async () => {
+    const db = new MemoryAttempts();
+    const asaas = new FakeAsaas();
+    const clock = { t: 12_000_000 };
+    const p = ports(db, asaas, clock, COMPANY_A, 'inst-o');
+    let lookups = 0;
+    const realFind = p.findRemote;
+    p.findRemote = async () => {
+      lookups += 1;
+      return realFind();
+    };
+    p.createRemote = async ({ recordRemoteId }) => {
+      const created = asaas.create(`acct-${COMPANY_A}`, 'inst-o');
+      await recordRemoteId(created.id);
+      throw new Error('Linha digitável Asaas indisponível.');
+    };
+    const out = await runGuardedAsaasCreate(p);
+    assert(out.kind === 'reused' && out.asaasPaymentId === 'pay_1', 'O: vinculada pelo id já registrado');
+    assert(db.rows.get(db.key(COMPANY_A, 'inst-o'))?.status === 'completed', 'O: tentativa concluída antes das consultas de boleto');
+    assert(lookups === 1 && asaas.creates === 1, 'O: só a consulta anterior ao POST');
+    const client = readFileSync(resolve('lib/finance/asaasCompanyClient.ts'), 'utf8');
+    const createFn = client.slice(client.indexOf('export async function asaasCompanyCreatePayment'));
+    assert(
+      createFn.indexOf('onPaymentCreated(payment.id)') < createFn.indexOf('asaasCompanyPollPaymentBoleto('),
+      'O: registro do id antes das consultas posteriores',
+    );
+    const store = readFileSync(resolve('lib/finance/companyAsaasChargeAttemptStore.ts'), 'utf8');
+    const unknown = store.slice(store.indexOf('markUnknown:'), store.indexOf('markFailed:'));
+    assert(unknown.includes('lease_until'), 'O: reserva renovada no instante do POST');
   });
 
   for (const line of results) console.log(line);

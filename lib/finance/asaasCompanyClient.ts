@@ -47,6 +47,8 @@ export type AsaasCompanyPayment = {
   split?: AsaasCompanyPaymentSplit[];
   deleted?: boolean;
   dateCreated?: string;
+  customer?: string;
+  externalReference?: string | null;
 };
 
 export type AsaasCompanyPixQrCode = {
@@ -96,8 +98,49 @@ export function asaasCompanyHeaders(apiKey: string): HeadersInit {
   };
 }
 
-/** Sem limite, uma chamada lenta consome a função inteira e a plataforma encerra a emissão no meio. */
-export const ASAAS_COMPANY_HTTP_TIMEOUT_MS = 20_000;
+/**
+ * Sem limite, uma chamada lenta consome a função inteira e a plataforma encerra a emissão no meio.
+ * Escrita tem limite maior: abortar um POST é o que gera resultado inconclusivo.
+ * Pior caso até o fim do POST de cobrança: início ≤ 40 s (orçamento do lote) + consulta por
+ * referência 30 s + consulta de cliente 30 s + criação de cliente 60 s + POST 60 s = 220 s < 300 s.
+ */
+export const ASAAS_COMPANY_HTTP_READ_TIMEOUT_MS = 30_000;
+export const ASAAS_COMPANY_HTTP_WRITE_TIMEOUT_MS = 60_000;
+/** @deprecated use os limites de leitura/escrita. */
+export const ASAAS_COMPANY_HTTP_TIMEOUT_MS = ASAAS_COMPANY_HTTP_READ_TIMEOUT_MS;
+
+export class AsaasCompanyHttpError extends Error {
+  readonly status: number;
+  /** Retry-After do Asaas (HTTP 429), em ms. */
+  readonly retryAfterMs: number | null;
+
+  constructor(message: string, status: number, retryAfterMs: number | null) {
+    super(message);
+    this.name = 'AsaasCompanyHttpError';
+    this.status = status;
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
+export function parseRetryAfterMs(header: string | null, nowMs = Date.now()): number | null {
+  const raw = String(header || '').trim();
+  if (!raw) return null;
+  if (/^\d+$/.test(raw)) return Number(raw) * 1000;
+  const at = Date.parse(raw);
+  return Number.isFinite(at) ? Math.max(0, at - nowMs) : null;
+}
+
+/** Percorre a cadeia de causas. Devolve a espera sugerida quando houve HTTP 429. */
+export function asaasRateLimitRetryAfterMs(error: unknown): number | null {
+  let current: unknown = error;
+  for (let depth = 0; current && depth < 5; depth += 1) {
+    if (current instanceof AsaasCompanyHttpError && current.status === 429) {
+      return current.retryAfterMs ?? 60_000;
+    }
+    current = (current as { cause?: unknown }).cause;
+  }
+  return null;
+}
 
 export async function asaasCompanyFetch<T>(
   apiKey: string,
@@ -106,17 +149,20 @@ export async function asaasCompanyFetch<T>(
   init?: RequestInit,
 ): Promise<T> {
   assertHomologOutboundAllowed();
+  const method = String(init?.method || 'GET').toUpperCase();
+  const timeoutMs =
+    method === 'GET' ? ASAAS_COMPANY_HTTP_READ_TIMEOUT_MS : ASAAS_COMPANY_HTTP_WRITE_TIMEOUT_MS;
   let res: Response;
   try {
     res = await fetch(buildAsaasCompanyRequestUrl(environment, path), {
       ...init,
-      signal: init?.signal ?? AbortSignal.timeout(ASAAS_COMPANY_HTTP_TIMEOUT_MS),
+      signal: init?.signal ?? AbortSignal.timeout(timeoutMs),
       headers: { ...asaasCompanyHeaders(apiKey), ...(init?.headers || {}) },
     });
   } catch (err) {
     const name = err instanceof Error ? err.name : '';
     if (name === 'TimeoutError' || name === 'AbortError') {
-      throw new Error(`Asaas Company timeout após ${ASAAS_COMPANY_HTTP_TIMEOUT_MS / 1000}s`);
+      throw new Error(`Asaas Company timeout após ${timeoutMs / 1000}s (${method})`);
     }
     throw err;
   }
@@ -126,7 +172,11 @@ export async function asaasCompanyFetch<T>(
       (json as { errors?: Array<{ description?: string }> })?.errors?.[0]?.description ||
       (json as { message?: string })?.message ||
       `Asaas Company HTTP ${res.status}`;
-    throw new Error(res.status >= 500 && !/HTTP \d{3}/.test(msg) ? `${msg} (Asaas HTTP ${res.status})` : msg);
+    throw new AsaasCompanyHttpError(
+      res.status >= 500 && !/HTTP \d{3}/.test(msg) ? `${msg} (Asaas HTTP ${res.status})` : msg,
+      res.status,
+      res.status === 429 ? parseRetryAfterMs(res.headers.get('retry-after')) : null,
+    );
   }
   return json as T;
 }
@@ -361,6 +411,10 @@ export async function asaasCompanyCreatePayment(
   apiKey: string,
   environment: BankEnvironment,
   input: AsaasCompanyCreatePaymentInput,
+  hooks?: {
+    /** Chamado assim que o POST devolve o id, antes das consultas de boleto e Pix. */
+    onPaymentCreated?: (paymentId: string) => Promise<void>;
+  },
 ): Promise<{
   payment: AsaasCompanyPayment;
   pixQrCode: string;
@@ -373,6 +427,7 @@ export async function asaasCompanyCreatePayment(
   });
 
   if (!payment.id) throw new Error('Asaas Company não retornou payment id.');
+  if (hooks?.onPaymentCreated) await hooks.onPaymentCreated(payment.id);
 
   let paymentFull =
     input.billingType === 'PIX'
@@ -452,6 +507,43 @@ export async function asaasCompanyFindActivePaymentByExternalReference(
     String(a.dateCreated || '').localeCompare(String(b.dateCreated || '')),
   );
   return occupying[0] || null;
+}
+
+/** Todas as cobranças não excluídas com a referência exata. Somente leitura. */
+export async function asaasCompanyListPaymentsByExternalReference(
+  apiKey: string,
+  environment: BankEnvironment,
+  externalReference: string,
+): Promise<AsaasCompanyPayment[]> {
+  const reference = String(externalReference || '').trim();
+  if (!reference) return [];
+  const params = new URLSearchParams({ externalReference: reference, limit: '100' });
+  const page = await asaasCompanyFetch<{ data?: AsaasCompanyPayment[] }>(
+    apiKey,
+    environment,
+    `/payments?${params.toString()}`,
+  );
+  return (Array.isArray(page.data) ? page.data : []).filter(
+    (row) => row.id && !row.deleted && String(row.externalReference ?? reference).trim() === reference,
+  );
+}
+
+/** CPF/CNPJ (só dígitos) do cliente Asaas. Somente leitura. */
+export async function asaasCompanyGetCustomerDocument(
+  apiKey: string,
+  environment: BankEnvironment,
+  customerId: string,
+): Promise<string> {
+  const customer = await asaasCompanyFetch<{ cpfCnpj?: string | null }>(
+    apiKey,
+    environment,
+    `/customers/${encodeURIComponent(customerId)}`,
+  );
+  return String(customer?.cpfCnpj || '').replace(/\D/g, '');
+}
+
+export function isActiveAsaasPaymentStatus(status: unknown): boolean {
+  return ACTIVE_ASAAS_PAYMENT_STATUSES.has(String(status || '').toUpperCase());
 }
 
 export async function asaasCompanyGetPayment(
