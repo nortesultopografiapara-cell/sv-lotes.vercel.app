@@ -259,6 +259,14 @@ BEGIN
   IF v_sale IS NULL THEN
     RETURN NEW;
   END IF;
+  -- Gatilhos BEFORE disparam em ordem alfabética: este roda antes de
+  -- trg_c6_bolepix_reservation_acquire_sale_lock. Sem o lock aqui, a leitura
+  -- não enxergaria um aditivo sendo criado em transação ainda aberta.
+  IF to_regprocedure('public.acquire_sale_bank_finance_lock(uuid)') IS NOT NULL THEN
+    PERFORM public.acquire_sale_bank_finance_lock(v_sale);
+  ELSE
+    PERFORM pg_advisory_xact_lock(hashtext('sale-bank-and-finance:' || v_sale::text));
+  END IF;
   v_reason := public.sale_due_date_amendment_block_reason(v_sale);
   IF v_reason IS NOT NULL THEN
     RAISE EXCEPTION 'DUE_DATE_AMENDMENT_PENDING: %', v_reason USING ERRCODE = 'P0001';

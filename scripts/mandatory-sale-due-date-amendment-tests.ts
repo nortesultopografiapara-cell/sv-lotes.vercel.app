@@ -415,6 +415,15 @@ function expectBlock(input: AmendmentEligibilityInput, code: keyof typeof DUE_DA
     assert.ok(guardList.includes(`'${t}'`), `reserva pré-emissão (${t}) protegida`);
   }
   assert.ok(!/UPDATE public\.contracts/i.test(sql), 'migration não altera contratos');
+  const guardFn = sql.slice(
+    sql.indexOf('FUNCTION public.guard_charge_emission_during_due_date_amendment()'),
+    sql.indexOf('REVOKE ALL ON FUNCTION public.guard_charge_emission_during_due_date_amendment()'),
+  );
+  assert.ok(
+    guardFn.indexOf('acquire_sale_bank_finance_lock(v_sale)') > 0
+      && guardFn.indexOf('acquire_sale_bank_finance_lock(v_sale)') < guardFn.indexOf('sale_due_date_amendment_block_reason(v_sale)'),
+    'gatilho de emissão trava a venda antes de ler o aditivo (C6 reserva sem lock prévio)',
+  );
 
   const reservation = read('lib/saleChargeEmissionReservation.ts');
   assert.ok(reservation.includes('dueDateAmendmentChargeBlockReason'), 'pré-checagem Asaas/Inter');

@@ -438,7 +438,7 @@ export function DueDateAmendmentPanel({
       ) : null}
 
       {view.history.filter((h) => h.id !== current?.id).length > 0 ? (
-        <details className="mt-3 text-xs">
+        <details className="mt-3 text-xs" open={!current && view.history[0]?.status === 'APPLIED'}>
           <summary className="cursor-pointer font-semibold text-slate-700">Histórico de aditivos</summary>
           <ul className="mt-2 space-y-1">
             {view.history.filter((h) => h.id !== current?.id).map((h) => (
@@ -569,7 +569,7 @@ function DueDateAmendmentRequestModal({
 
   const content = (
     <div className="sv-modal-overlay z-[1100] pointer-events-auto font-sans" role="dialog" aria-modal="true">
-      <div className="mx-auto my-8 w-full max-w-3xl rounded-xl bg-white shadow-2xl max-h-[90vh] overflow-y-auto" data-testid="due-date-amendment-modal">
+      <div className="mx-auto my-8 w-full max-w-3xl rounded-xl bg-white text-slate-800 [color-scheme:light] shadow-2xl max-h-[90vh] overflow-y-auto" data-testid="due-date-amendment-modal">
         <div className="flex items-center justify-between border-b px-5 py-3">
           <h3 className="text-base font-bold text-slate-900">Solicitar aditivo de vencimentos</h3>
           <button type="button" onClick={onClose} className="rounded p-1 hover:bg-slate-100" aria-label="Fechar">
@@ -595,7 +595,7 @@ function DueDateAmendmentRequestModal({
                 type="date"
                 value={newFirstDueDate}
                 onChange={(e) => setNewFirstDueDate(e.target.value)}
-                className="w-full rounded-md border border-slate-300 px-2 py-1.5"
+                className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-slate-900"
                 data-testid="due-date-amendment-new-date"
               />
             </label>
@@ -607,7 +607,7 @@ function DueDateAmendmentRequestModal({
               onChange={(e) => setReason(e.target.value)}
               rows={3}
               maxLength={2000}
-              className="w-full rounded-md border border-slate-300 px-2 py-1.5"
+              className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-slate-900"
               data-testid="due-date-amendment-reason"
             />
           </label>
@@ -632,6 +632,10 @@ function DueDateAmendmentRequestModal({
                 <div className="rounded border border-slate-200 p-2"><p className="text-slate-500">Parcelas</p><p className="font-semibold">{plan.installmentsCount} × {money.format(plan.installmentAmount)}{plan.residualLastAmount != null ? ` (última ${money.format(plan.residualLastAmount)})` : ''}</p></div>
                 <div className="rounded border border-slate-200 p-2"><p className="text-slate-500">Saldo</p><p className="font-semibold">{money.format(plan.totals.balanceDue)}</p></div>
               </div>
+              <p className="rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs text-indigo-900">
+                1ª parcela: {brDate(plan.oldFirstDueDate)} → <strong>{brDate(plan.newFirstDueDate)}</strong> · Última parcela:{' '}
+                {brDate(plan.oldLastDueDate)} → <strong>{brDate(plan.newLastDueDate)}</strong>
+              </p>
               {plan.preserved.length > 0 ? (
                 <p className="text-xs text-slate-700">
                   Preservados sem alteração:{' '}
