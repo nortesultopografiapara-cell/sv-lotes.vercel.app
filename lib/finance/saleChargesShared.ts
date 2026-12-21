@@ -79,6 +79,9 @@ export type SaleChargesSummary = {
   /** Cobranças ativas com artefatos suficientes para o carnê PDF. */
   printableChargesCount: number;
   chargesFailed: number;
+  /** Emissão sem resposta do Asaas: fora de "sem boleto" até a consulta pela referência. */
+  chargesAwaitingConfirmation: number;
+  awaitingConfirmationInstallments: MissingChargeInstallmentPreview[];
   chargesCancelled: number;
   firstDueDate: string | null;
   lastDueDate: string | null;
@@ -302,6 +305,8 @@ export function buildSaleChargesSummaryFromRows(params: {
   beneficiaryDocumentSource?: string | null;
   installmentCorrectionType?: string | null;
   separateScheduleAuthorized?: (row: SaleChargeInstallmentRow) => boolean;
+  /** Parcelas com tentativa Asaas ainda não resolvida (ver isAsaasChargeAttemptPending). */
+  pendingAttemptInstallmentIds?: ReadonlySet<string>;
 }): SaleChargesSummary {
   const byInstallment = latestChargeByInstallment(params.charges);
   const installments = params.installments.filter((r) => r.sale_id === params.saleId);
@@ -312,6 +317,8 @@ export function buildSaleChargesSummaryFromRows(params: {
   let missing = 0;
   let printable = 0;
   let failed = 0;
+  let awaiting = 0;
+  const awaitingInstallments: MissingChargeInstallmentPreview[] = [];
   let cancelled = 0;
   let totalAmount = 0;
   let totalPaid = 0;
@@ -364,6 +371,15 @@ export function buildSaleChargesSummaryFromRows(params: {
       eligible += 1;
       if (installmentHasBlockingCharge(charge)) {
         generated += 1;
+      } else if (params.pendingAttemptInstallmentIds?.has(String(row.id))) {
+        awaiting += 1;
+        awaitingInstallments.push({
+          id: String(row.id),
+          installmentNumber:
+            row.installment_number == null ? null : Number(row.installment_number),
+          dueDate: due,
+          amount,
+        });
       } else {
         missing += 1;
         missingIds.push(String(row.id));
@@ -389,7 +405,7 @@ export function buildSaleChargesSummaryFromRows(params: {
   });
   let uiState: SaleChargesSummary['uiState'] = 'none';
   if (!params.hasFinancialAccount) uiState = 'no_account';
-  else if (failed > 0) uiState = 'errors';
+  else if (failed > 0 || awaiting > 0) uiState = 'errors';
   else if (generated > 0 && missing > 0) uiState = 'partial';
   else if (carneReady && missing === 0) uiState = 'carne_ready';
   else if (generated > 0 && missing === 0) uiState = 'complete';
@@ -418,6 +434,8 @@ export function buildSaleChargesSummaryFromRows(params: {
     chargesMissing: missing,
     printableChargesCount: printable,
     chargesFailed: failed,
+    chargesAwaitingConfirmation: awaiting,
+    awaitingConfirmationInstallments: awaitingInstallments,
     chargesCancelled: cancelled,
     firstDueDate: dueDates[0] || null,
     lastDueDate: dueDates[dueDates.length - 1] || null,

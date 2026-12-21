@@ -575,6 +575,8 @@ async function main() {
       chargesMissing: 11,
       printableChargesCount: 1,
       chargesFailed: 0,
+      chargesAwaitingConfirmation: 0,
+      awaitingConfirmationInstallments: [],
       chargesCancelled: 0,
       firstDueDate: '2026-12-20',
       lastDueDate: '2026-12-20',

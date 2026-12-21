@@ -707,6 +707,8 @@ function testFilenameSanitize() {
     chargesMissing: 0,
     printableChargesCount: 99,
     chargesFailed: 0,
+    chargesAwaitingConfirmation: 0,
+    awaitingConfirmationInstallments: [],
     chargesCancelled: 0,
     firstDueDate: null,
     lastDueDate: null,

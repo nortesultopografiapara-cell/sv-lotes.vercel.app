@@ -67,6 +67,8 @@ function summary(total: number, missing: number): SaleChargesSummary {
     chargesMissing: missing,
     printableChargesCount: total - missing,
     chargesFailed: 0,
+    chargesAwaitingConfirmation: 0,
+    awaitingConfirmationInstallments: [],
     chargesCancelled: 0,
     firstDueDate: '2026-11-26',
     lastDueDate: '2027-03-02',

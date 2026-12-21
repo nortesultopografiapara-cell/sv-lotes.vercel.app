@@ -18,7 +18,11 @@ import {
   asaasCompanyFindActivePaymentByExternalReference,
   asaasCompanyFindOrCreateCustomer,
 } from './asaasCompanyClient';
-import { runGuardedAsaasCreate } from './asaasChargeAttempt';
+import {
+  recoverAsaasChargeAttempt,
+  runGuardedAsaasCreate,
+  type AsaasAttemptRecoveryOutcome,
+} from './asaasChargeAttempt';
 import { createSupabaseAsaasChargeAttemptPorts } from './companyAsaasChargeAttemptStore';
 import {
   completeSaleChargeEmission,
@@ -123,6 +127,16 @@ export class CompanyAsaasChargePaidError extends Error {
   constructor(message = 'Esta parcela já foi paga.') {
     super(message);
     this.name = 'CompanyAsaasChargePaidError';
+  }
+}
+
+export class CompanyAsaasChargeRecoveryPendingError extends Error {
+  readonly outcome: Exclude<AsaasAttemptRecoveryOutcome, { kind: 'linked' }>;
+
+  constructor(outcome: Exclude<AsaasAttemptRecoveryOutcome, { kind: 'linked' }>) {
+    super(`Recuperação da cobrança Asaas: ${outcome.kind}`);
+    this.name = 'CompanyAsaasChargeRecoveryPendingError';
+    this.outcome = outcome;
   }
 }
 
@@ -330,10 +344,27 @@ export async function createCompanyBoletoCharge(
   return createCompanyChargeWithBillingType(admin, input, 'BOLETO');
 }
 
+/**
+ * Consulta pela referência a cobrança de uma tentativa sem resposta e vincula se existir.
+ * Nunca cria cobrança no Asaas.
+ */
+export async function recoverCompanyInstallmentCharge(
+  admin: SupabaseClient,
+  input: { companyId: string; installmentId: string; userId?: string | null },
+): Promise<CompanyAsaasChargeResponse> {
+  return createCompanyChargeWithBillingType(
+    admin,
+    { companyId: input.companyId, installmentId: input.installmentId, billingType: 'BOLETO', userId: input.userId },
+    'BOLETO',
+    'recover',
+  );
+}
+
 async function createCompanyChargeWithBillingType(
   admin: SupabaseClient,
   input: CreateCompanyInstallmentChargeInput,
   billingType: 'PIX' | 'BOLETO',
+  mode: 'emit' | 'recover' = 'emit',
 ): Promise<CompanyAsaasChargeResponse> {
   const installment = await loadInstallment(admin, input.companyId, input.installmentId);
 
@@ -390,25 +421,51 @@ async function createCompanyChargeWithBillingType(
     provider: 'ASAAS',
   });
 
-  let guarded;
-  try {
+  const attemptPorts = createSupabaseAsaasChargeAttemptPorts(admin, {
+    companyId: input.companyId,
+    installmentId: input.installmentId,
+    saleId: installment.sale_id,
+    projectId: installment.project_id || null,
+    scheduleGroup: installment.schedule_group || null,
+  });
+  const findRemote = async () => {
+    const found = await asaasCompanyFindActivePaymentByExternalReference(
+      apiKey,
+      environment,
+      input.installmentId,
+    );
+    const paymentId = String(found?.id || '').trim();
+    return paymentId ? { id: paymentId } : null;
+  };
+
+  let guarded: { kind: 'created' | 'reused'; asaasPaymentId: string; result: Awaited<ReturnType<typeof asaasCompanyCreatePayment>> | null };
+  if (mode === 'recover') {
+    let outcome: AsaasAttemptRecoveryOutcome;
+    try {
+      outcome = await recoverAsaasChargeAttempt({ ...attemptPorts, findRemote });
+    } catch (recoverError) {
+      await completeSaleChargeEmission(admin, {
+        reservationId: saleEmissionReservation.reservationId,
+        ownerToken: saleEmissionReservation.ownerToken,
+        success: false,
+        error: recoverError instanceof Error ? recoverError.message : 'falha na recuperação',
+      });
+      throw recoverError;
+    }
+    if (outcome.kind !== 'linked') {
+      await completeSaleChargeEmission(admin, {
+        reservationId: saleEmissionReservation.reservationId,
+        ownerToken: saleEmissionReservation.ownerToken,
+        success: false,
+        error: `recuperação: ${outcome.kind}`,
+      });
+      throw new CompanyAsaasChargeRecoveryPendingError(outcome);
+    }
+    guarded = { kind: 'reused', asaasPaymentId: outcome.asaasPaymentId, result: null };
+  } else try {
     guarded = await runGuardedAsaasCreate({
-      ...createSupabaseAsaasChargeAttemptPorts(admin, {
-        companyId: input.companyId,
-        installmentId: input.installmentId,
-        saleId: installment.sale_id,
-        projectId: installment.project_id || null,
-        scheduleGroup: installment.schedule_group || null,
-      }),
-      findRemote: async () => {
-        const found = await asaasCompanyFindActivePaymentByExternalReference(
-          apiKey,
-          environment,
-          input.installmentId,
-        );
-        const paymentId = String(found?.id || '').trim();
-        return paymentId ? { id: paymentId } : null;
-      },
+      ...attemptPorts,
+      findRemote,
       createRemote: async () => {
         const customerId = await asaasCompanyFindOrCreateCustomer(apiKey, environment, {
           name: customerName,

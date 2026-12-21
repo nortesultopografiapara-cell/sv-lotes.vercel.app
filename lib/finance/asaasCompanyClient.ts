@@ -96,6 +96,9 @@ export function asaasCompanyHeaders(apiKey: string): HeadersInit {
   };
 }
 
+/** Sem limite, uma chamada lenta consome a função inteira e a plataforma encerra a emissão no meio. */
+export const ASAAS_COMPANY_HTTP_TIMEOUT_MS = 20_000;
+
 export async function asaasCompanyFetch<T>(
   apiKey: string,
   environment: BankEnvironment,
@@ -103,17 +106,27 @@ export async function asaasCompanyFetch<T>(
   init?: RequestInit,
 ): Promise<T> {
   assertHomologOutboundAllowed();
-  const res = await fetch(buildAsaasCompanyRequestUrl(environment, path), {
-    ...init,
-    headers: { ...asaasCompanyHeaders(apiKey), ...(init?.headers || {}) },
-  });
+  let res: Response;
+  try {
+    res = await fetch(buildAsaasCompanyRequestUrl(environment, path), {
+      ...init,
+      signal: init?.signal ?? AbortSignal.timeout(ASAAS_COMPANY_HTTP_TIMEOUT_MS),
+      headers: { ...asaasCompanyHeaders(apiKey), ...(init?.headers || {}) },
+    });
+  } catch (err) {
+    const name = err instanceof Error ? err.name : '';
+    if (name === 'TimeoutError' || name === 'AbortError') {
+      throw new Error(`Asaas Company timeout após ${ASAAS_COMPANY_HTTP_TIMEOUT_MS / 1000}s`);
+    }
+    throw err;
+  }
   const json = await res.json().catch(() => ({}));
   if (!res.ok) {
     const msg =
       (json as { errors?: Array<{ description?: string }> })?.errors?.[0]?.description ||
       (json as { message?: string })?.message ||
       `Asaas Company HTTP ${res.status}`;
-    throw new Error(msg);
+    throw new Error(res.status >= 500 && !/HTTP \d{3}/.test(msg) ? `${msg} (Asaas HTTP ${res.status})` : msg);
   }
   return json as T;
 }

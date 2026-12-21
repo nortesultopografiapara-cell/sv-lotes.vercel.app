@@ -91,6 +91,8 @@ function stubSummary(params: {
     chargesMissing: Math.max(0, total - emitted),
     printableChargesCount: params.items.length,
     chargesFailed: 0,
+    chargesAwaitingConfirmation: 0,
+    awaitingConfirmationInstallments: [],
     chargesCancelled: 0,
     firstDueDate: null,
     lastDueDate: null,

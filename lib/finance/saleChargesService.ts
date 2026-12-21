@@ -21,10 +21,14 @@ import { loadSaleSignalScheduleMode } from '@/lib/finance/legacyGroupedScheduleS
 import { isRecantoSeparateSignalAllowed } from '@/lib/recantoSeparateSignalRuntime';
 import {
   createCompanyInstallmentCharge,
+  recoverCompanyInstallmentCharge,
   CompanyAsaasChargePaidError,
+  CompanyAsaasChargeRecoveryPendingError,
   CompanyAsaasCustomerDocumentMissingError,
   CompanyAsaasIntegrationInactiveError,
 } from '@/lib/finance/asaasCompanyChargeService';
+import { isAsaasChargeAttemptPending } from '@/lib/finance/asaasChargeAttempt';
+import { listAsaasChargeAttemptsForInstallments } from '@/lib/finance/companyAsaasChargeAttemptStore';
 import {
   listCompanyAsaasChargesForInstallments,
   updateCompanyAsaasCharge,
@@ -73,8 +77,27 @@ export type GenerateMissingSaleChargesResult = {
   skipped: number;
   errors: Array<{ installmentId: string; message: string }>;
   remainingMissing: number;
+  awaitingConfirmation: number;
+  /** Lote encerrado antes do limite para não estourar o tempo da função. */
+  stoppedByTimeBudget: boolean;
   progressDone: number;
   progressTotal: number;
+};
+
+/** Nenhuma parcela nova começa depois disso. A rota tem maxDuration 300 s; cada chamada Asaas tem 20 s. */
+export const SALE_CHARGES_BATCH_TIME_BUDGET_MS = 40_000;
+export const SALE_CHARGES_RECOVERY_TIME_BUDGET_MS = 60_000;
+
+export type SaleChargesRecoveryResult = {
+  pending: number;
+  linked: number;
+  released: number;
+  settling: number;
+  lookupFailed: number;
+  inFlight: number;
+  errors: number;
+  notProcessed: number;
+  retryAfterMs: number | null;
 };
 
 export async function loadSaleScopedInstallments(
@@ -298,6 +321,15 @@ export async function getSaleChargesSummary(
     charges = await listC6ChargesForInstallments(admin, companyId, installmentIds);
   }
 
+  const pendingAttemptInstallmentIds = new Set<string>();
+  const isInterProvider = String(resolvedProvider || '').trim().toUpperCase() === 'INTER';
+  if (!isC6ProviderCode(resolvedProvider) && !isInterProvider) {
+    const attempts = await listAsaasChargeAttemptsForInstallments(admin, companyId, installmentIds);
+    for (const attempt of attempts.values()) {
+      if (isAsaasChargeAttemptPending(attempt)) pendingAttemptInstallmentIds.add(attempt.installmentId);
+    }
+  }
+
   const beneficiary = resolvedAccountId
     ? await resolveSaleCarneBeneficiary(admin, companyId, resolvedAccountId)
     : resolveSaleCarneBeneficiaryFromSources({});
@@ -332,6 +364,7 @@ export async function getSaleChargesSummary(
     financialAccountName,
     hasFinancialAccount,
     financialAccountBlockReason,
+    pendingAttemptInstallmentIds,
     beneficiaryDocumentMissing: beneficiary.missingDocument,
     beneficiaryDocumentDivergence: beneficiary.companyDocumentDivergence,
     beneficiaryWarnings: beneficiary.warnings,
@@ -448,13 +481,17 @@ export async function generateMissingSaleChargesBatch(
   const providerInfo = await resolveSaleChargesProvider(admin, params.companyId, params.saleId);
   const missing = summary.missingInstallmentIds;
   const batch = missing.slice(0, limit);
-  const progressTotal = summary.chargesMissing + summary.chargesGenerated;
+  const progressTotal =
+    summary.chargesMissing + summary.chargesGenerated + summary.chargesAwaitingConfirmation;
   let created = 0;
   let reused = 0;
   let skipped = 0;
+  let processed = 0;
+  let stoppedByTimeBudget = false;
   const errors: Array<{ installmentId: string; message: string }> = [];
 
   if (providerInfo.provider === 'C6') {
+    processed = batch.length;
     if (!(await isC6EmissionActivated(admin, params.companyId))) {
       throw new Error(c6PendingBoletoBatchRefusal());
     }
@@ -477,7 +514,13 @@ export async function generateMissingSaleChargesBatch(
     reused += batchResult.reused;
     errors.push(...batchResult.errors);
   } else {
+    const startedAt = Date.now();
     for (const installmentId of batch) {
+      if (processed > 0 && Date.now() - startedAt > SALE_CHARGES_BATCH_TIME_BUDGET_MS) {
+        stoppedByTimeBudget = true;
+        break;
+      }
+      processed += 1;
       try {
         const before = await listCompanyAsaasChargesForInstallments(admin, params.companyId, [
           installmentId,
@@ -530,12 +573,14 @@ export async function generateMissingSaleChargesBatch(
       description: JSON.stringify({
         sale_id: params.saleId,
         batch_limit: limit,
-        requested: batch.length,
+        requested: processed,
         created,
         reused,
         skipped,
         errors: errors.length,
         remaining_missing: after.chargesMissing,
+        awaiting_confirmation: after.chargesAwaitingConfirmation,
+        stopped_by_time_budget: stoppedByTimeBudget,
       }),
     });
   } catch (auditErr) {
@@ -545,22 +590,80 @@ export async function generateMissingSaleChargesBatch(
   return {
     saleId: params.saleId,
     batchLimit: limit,
-    requested: batch.length,
-    processed: batch.length,
+    requested: processed,
+    processed,
     created,
     reused,
     skipped,
     errors,
     remainingMissing: after.chargesMissing,
+    awaitingConfirmation: after.chargesAwaitingConfirmation,
+    stoppedByTimeBudget,
     progressDone: after.chargesGenerated,
     progressTotal: Math.max(progressTotal, after.eligibleInstallments),
   };
+}
+
+/**
+ * Para cada parcela aguardando confirmação: consulta o Asaas pela referência,
+ * vincula a cobrança encontrada ou libera nova emissão quando a ausência é confirmada.
+ */
+export async function recoverPendingSaleChargeAttempts(
+  admin: SupabaseClient,
+  params: { companyId: string; saleId: string; userId?: string | null },
+  deps: {
+    recover: typeof recoverCompanyInstallmentCharge;
+    now: () => number;
+  } = { recover: recoverCompanyInstallmentCharge, now: Date.now },
+): Promise<SaleChargesRecoveryResult> {
+  const summary = await getSaleChargesSummary(admin, params.companyId, params.saleId);
+  const pending = summary.awaitingConfirmationInstallments.map((row) => row.id);
+  const result: SaleChargesRecoveryResult = {
+    pending: pending.length,
+    linked: 0,
+    released: 0,
+    settling: 0,
+    lookupFailed: 0,
+    inFlight: 0,
+    errors: 0,
+    notProcessed: 0,
+    retryAfterMs: null,
+  };
+  const startedAt = deps.now();
+  for (const installmentId of pending) {
+    if (deps.now() - startedAt > SALE_CHARGES_RECOVERY_TIME_BUDGET_MS) {
+      result.notProcessed += 1;
+      continue;
+    }
+    try {
+      await deps.recover(admin, { companyId: params.companyId, installmentId, userId: params.userId });
+      result.linked += 1;
+    } catch (err) {
+      if (!(err instanceof CompanyAsaasChargeRecoveryPendingError)) {
+        console.warn('[sale-charges] recovery', installmentId, err instanceof Error ? err.message : err);
+        result.errors += 1;
+        continue;
+      }
+      const outcome = err.outcome;
+      if (outcome.kind === 'absent_confirmed' || outcome.kind === 'not_pending') result.released += 1;
+      else if (outcome.kind === 'settling') {
+        result.settling += 1;
+        result.retryAfterMs = Math.max(result.retryAfterMs ?? 0, outcome.retryAfterMs);
+      } else if (outcome.kind === 'lookup_failed') result.lookupFailed += 1;
+      else result.inFlight += 1;
+    }
+  }
+  return result;
 }
 
 export async function syncSaleChargesStatuses(
   admin: SupabaseClient,
   params: { companyId: string; saleId: string; userId?: string | null },
 ) {
+  const providerInfo = await resolveSaleChargesProvider(admin, params.companyId, params.saleId);
+  const recovery =
+    providerInfo.provider === 'C6' ? null : await recoverPendingSaleChargeAttempts(admin, params);
+
   const installments = await loadSaleScopedInstallments(
     admin,
     params.companyId,
@@ -583,6 +686,7 @@ export async function syncSaleChargesStatuses(
         pending: result.pending,
         failed: result.failed,
         skipped: result.skipped,
+        recovery,
       }),
     });
   } catch (auditErr) {
@@ -590,7 +694,7 @@ export async function syncSaleChargesStatuses(
   }
 
   const summary = await getSaleChargesSummary(admin, params.companyId, params.saleId);
-  return { sync: result, summary };
+  return { sync: result, recovery, summary };
 }
 
 export async function listPrintableSaleCharges(

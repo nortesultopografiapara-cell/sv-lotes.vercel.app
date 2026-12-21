@@ -172,6 +172,71 @@ export async function runGuardedAsaasCreate<T>(
   }
 }
 
+/**
+ * Espera depois do fim da reserva antes de aceitar "não encontrada" como ausência.
+ * Reserva (180 s) + espera (150 s) supera a duração máxima da função de emissão (300 s).
+ */
+export const ASAAS_CHARGE_ATTEMPT_SETTLE_MS = 150_000;
+
+export const ASAAS_CHARGE_ABSENCE_CONFIRMED_MESSAGE =
+  'Consulta ao Asaas pela referência confirmou que a cobrança não foi criada. Nova emissão liberada.';
+
+/** Tentativa que impede nova emissão até a consulta ao Asaas: só "failed" libera. */
+export function isAsaasChargeAttemptPending(row: Pick<AsaasChargeAttemptRow, 'status'> | null): boolean {
+  return Boolean(row) && row!.status !== 'failed';
+}
+
+export type AsaasAttemptRecoveryOutcome =
+  | { kind: 'linked'; asaasPaymentId: string }
+  | { kind: 'absent_confirmed' }
+  | { kind: 'settling'; retryAfterMs: number }
+  | { kind: 'lookup_failed' }
+  | { kind: 'in_flight' }
+  | { kind: 'not_pending' };
+
+export type AsaasAttemptRecoveryPorts = {
+  now: () => number;
+  loadAttempt: () => Promise<AsaasChargeAttemptRow | null>;
+  findRemote: () => Promise<{ id: string } | null>;
+  markCompleted: (ownerToken: string, asaasPaymentId: string) => Promise<void>;
+  /** Passa para "failed" somente se a tentativa ainda for a mesma (dono e situação). */
+  confirmAbsence: (expectedOwnerToken: string, message: string) => Promise<boolean>;
+};
+
+/**
+ * Resolve uma tentativa sem resposta do Asaas, sem nunca criar cobrança.
+ * Encontrada pela referência: vincula. Ausente depois da espera: libera nova emissão.
+ * Consulta com erro ou ainda na espera: continua bloqueada.
+ */
+export async function recoverAsaasChargeAttempt(
+  ports: AsaasAttemptRecoveryPorts,
+): Promise<AsaasAttemptRecoveryOutcome> {
+  const existing = await ports.loadAttempt();
+  if (!existing || existing.status === 'failed') return { kind: 'not_pending' };
+  if (existing.status === 'completed' && existing.asaasPaymentId) {
+    return { kind: 'linked', asaasPaymentId: existing.asaasPaymentId };
+  }
+  const nowMs = ports.now();
+  if (existing.status === 'reserved' && existing.leaseUntilMs > nowMs) return { kind: 'in_flight' };
+
+  let found: { id: string } | null;
+  try {
+    found = await ports.findRemote();
+  } catch {
+    return { kind: 'lookup_failed' };
+  }
+  if (found?.id) {
+    await ports.markCompleted(existing.ownerToken, found.id);
+    return { kind: 'linked', asaasPaymentId: found.id };
+  }
+
+  const settleAt = existing.leaseUntilMs + ASAAS_CHARGE_ATTEMPT_SETTLE_MS;
+  if (nowMs < settleAt) return { kind: 'settling', retryAfterMs: settleAt - nowMs };
+
+  const confirmed = await ports.confirmAbsence(existing.ownerToken, ASAAS_CHARGE_ABSENCE_CONFIRMED_MESSAGE);
+  return confirmed ? { kind: 'absent_confirmed' } : { kind: 'in_flight' };
+}
+
 async function findRemoteWithoutPost<T>(
   ports: GuardedAsaasCreatePorts<T>,
 ): Promise<{ id: string } | null> {

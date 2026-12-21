@@ -601,31 +601,48 @@ export function SaleChargesPanel({ saleId, disabled = false }: SaleChargesPanelP
     let attempted = 0;
 
     try {
-      for (const batchLimit of batches) {
+      while (batches.length > 0) {
+        const batchLimit = batches.shift()!;
         const generatePath =
           chargeProvider === 'INTER'
             ? '/api/finance/inter/sale-charges/generate-missing'
             : chargeProvider === 'C6'
               ? '/api/finance/c6/sale-charges/generate-missing'
               : '/api/finance/asaas/sale-charges/generate-missing';
-        const res = await fetch(generatePath, {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            saleId,
-            confirmed: true,
-            limit: batchLimit,
-            quantity: batchLimit,
-          }),
-        });
+        const interruptedMessage = () =>
+          `${totalCreated} cobrança(s) desta ação foram emitidas e estão preservadas. ` +
+          'A última solicitação ficou sem resposta do servidor. Clique em "Atualizar situação das cobranças" ' +
+          'para conferir no banco as parcelas pendentes antes de gerar novamente; boletos já emitidos não serão repetidos.';
+        let res: Response;
+        try {
+          res = await fetch(generatePath, {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              saleId,
+              confirmed: true,
+              limit: batchLimit,
+              quantity: batchLimit,
+            }),
+          });
+        } catch {
+          throw new Error(interruptedMessage());
+        }
         const data = (await res.json().catch(() => ({}))) as GenerateResult & {
           error?: string;
           requested?: number;
         };
-        if (!res.ok) throw new Error(data.error || 'Falha ao gerar cobranças');
+        if (!res.ok) {
+          throw new Error(
+            data.error && res.status < 500 ? data.error : interruptedMessage(),
+          );
+        }
 
-        const requested = Number(data.requested || batchLimit);
+        const requested = Number(data.requested ?? batchLimit);
+        if (requested <= 0) break;
+        // Lote encerrado antes por tempo: o restante volta para a fila desta ação.
+        if (requested < batchLimit) batches.unshift(batchLimit - requested);
         attempted += requested;
         totalCreated += Number(data.created || 0) + Number(data.reused || 0);
         totalErrors = totalErrors.concat(data.errors || []);
@@ -647,7 +664,8 @@ export function SaleChargesPanel({ saleId, disabled = false }: SaleChargesPanelP
       const errCount = totalErrors.length;
       setInfo(
         errCount > 0
-          ? `${totalCreated} cobrança(s) processada(s) de ${quantity} solicitada(s). ${errCount} com erro.`
+          ? `${totalCreated} cobrança(s) emitida(s) de ${quantity} solicitada(s). ${errCount} parcela(s) sem confirmação ou com erro, listadas abaixo. ` +
+              'Clique em "Atualizar situação das cobranças" para conferir essas parcelas no banco antes de gerar novamente.'
           : `${totalCreated} cobrança(s) gerada(s) com sucesso (solicitado: ${quantity}).`,
       );
     } catch (e: unknown) {
@@ -742,7 +760,44 @@ export function SaleChargesPanel({ saleId, disabled = false }: SaleChargesPanelP
       if (!res.ok) throw new Error(data.error || 'Falha ao sincronizar');
       if (data.summary) setSummary(data.summary as SaleChargesSummary);
       else await loadSummary();
-      setInfo('Situação das cobranças atualizada.');
+      const recovery = data.recovery as
+        | {
+            pending: number;
+            linked: number;
+            released: number;
+            settling: number;
+            lookupFailed: number;
+            inFlight: number;
+            errors: number;
+            notProcessed: number;
+            retryAfterMs: number | null;
+          }
+        | null
+        | undefined;
+      if (!recovery || recovery.pending === 0) {
+        setInfo('Situação das cobranças atualizada.');
+      } else {
+        const parts = [
+          `Situação das cobranças atualizada. Parcelas aguardando confirmação consultadas no Asaas: ${recovery.pending}.`,
+          recovery.linked > 0 ? `${recovery.linked} já existiam no Asaas e foram vinculadas (sem nova emissão).` : '',
+          recovery.released > 0
+            ? `${recovery.released} não foram criadas no Asaas e estão liberadas para "Gerar cobranças faltantes".`
+            : '',
+        ];
+        const waiting = recovery.settling + recovery.inFlight;
+        if (waiting > 0) {
+          const minutes = Math.max(1, Math.ceil((recovery.retryAfterMs || 60_000) / 60_000));
+          parts.push(
+            `${waiting} ainda em período de segurança; atualize novamente em cerca de ${minutes} minuto(s).`,
+          );
+        }
+        if (recovery.lookupFailed + recovery.errors + recovery.notProcessed > 0) {
+          parts.push(
+            `${recovery.lookupFailed + recovery.errors + recovery.notProcessed} não puderam ser consultadas agora e continuam bloqueadas; atualize novamente.`,
+          );
+        }
+        setInfo(parts.filter(Boolean).join(' '));
+      }
       invalidateSaleRevenueSplitView(saleId);
       setSplitTick((value) => value + 1);
     } catch (e: unknown) {
@@ -1031,6 +1086,12 @@ export function SaleChargesPanel({ saleId, disabled = false }: SaleChargesPanelP
             <Kpi label="Sem boleto" value={String(kpi.chargesMissing)} />
             {chargeProvider === 'C6' ? <Kpi label="Vencidas" value={String(c6OverdueCount)} /> : null}
             <Kpi label="Com erro" value={String(kpi.chargesFailed)} />
+            {chargeProvider !== 'C6' && chargeProvider !== 'INTER' ? (
+              <Kpi
+                label="Aguardando confirmação"
+                value={String(kpi.chargesAwaitingConfirmation ?? 0)}
+              />
+            ) : null}
             <Kpi label="Canceladas" value={String(kpi.chargesCancelled)} />
             <Kpi
               label="1º vencimento"
@@ -1042,6 +1103,19 @@ export function SaleChargesPanel({ saleId, disabled = false }: SaleChargesPanelP
             <Kpi label="Saldo a receber" value={formatCurrencyBRL(kpi.totalPending)} />
             <Kpi label="Elegíveis" value={String(kpi.eligibleInstallments)} />
           </div>
+
+          {(kpi.chargesAwaitingConfirmation ?? 0) > 0 ? (
+            <div className="rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900">
+              <strong>{kpi.chargesAwaitingConfirmation} parcela(s) aguardando confirmação do Asaas</strong>
+              {' '}(parcela(s){' '}
+              {(kpi.awaitingConfirmationInstallments ?? [])
+                .map((row) => (row.installmentNumber == null ? '—' : `nº ${row.installmentNumber}`))
+                .join(', ')}
+              ). A emissão foi enviada, mas a resposta não chegou. Elas não serão emitidas de novo
+              automaticamente. Clique em &quot;Atualizar situação das cobranças&quot;: o sistema consulta o Asaas,
+              vincula o boleto se ele existir ou libera a parcela para nova geração se confirmar que não foi criado.
+            </div>
+          ) : null}
 
           <ChargeRevenueSplitDistribution key={splitTick} saleId={saleId} compact />
 

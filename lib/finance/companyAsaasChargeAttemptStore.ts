@@ -8,6 +8,7 @@ import {
   ASAAS_CHARGE_ATTEMPT_LEASE_MS,
   buildAsaasChargeIdempotencyKey,
   type AsaasChargeAttemptRow,
+  type AsaasAttemptRecoveryPorts,
   type AsaasChargeAttemptStatus,
   type GuardedAsaasCreatePorts,
 } from '@/lib/finance/asaasChargeAttempt';
@@ -65,7 +66,8 @@ export function createSupabaseAsaasChargeAttemptPorts<T>(
     projectId?: string | null;
     scheduleGroup?: string | null;
   },
-): Omit<GuardedAsaasCreatePorts<T>, 'findRemote' | 'createRemote'> {
+): Omit<GuardedAsaasCreatePorts<T>, 'findRemote' | 'createRemote'> &
+  Pick<AsaasAttemptRecoveryPorts, 'confirmAbsence'> {
   const idempotencyKey = buildAsaasChargeIdempotencyKey(input.companyId, input.installmentId);
   const scope = () =>
     admin
@@ -167,5 +169,63 @@ export function createSupabaseAsaasChargeAttemptPorts<T>(
       void ownerToken;
       throwIfSchema(error);
     },
+    confirmAbsence: async (expectedOwnerToken, message) => {
+      const { data, error } = await admin
+        .from(TABLE)
+        .update({
+          status: 'failed',
+          last_error: message.slice(0, 500),
+          updated_at: new Date().toISOString(),
+        })
+        .eq('company_id', input.companyId)
+        .eq('installment_id', input.installmentId)
+        .eq('owner_token', expectedOwnerToken)
+        .in('status', ['unknown', 'reserved', 'completed'])
+        .select('installment_id');
+      throwIfSchema(error);
+      return Array.isArray(data) && data.length > 0;
+    },
   };
+}
+
+export type AsaasChargeAttemptSnapshot = {
+  installmentId: string;
+  status: AsaasChargeAttemptStatus;
+  leaseUntilMs: number;
+  asaasPaymentId: string | null;
+};
+
+/** Leitura para resumo e conciliação. Sem a tabela, devolve vazio (bancos sem a reserva). */
+export async function listAsaasChargeAttemptsForInstallments(
+  admin: SupabaseClient,
+  companyId: string,
+  installmentIds: string[],
+): Promise<Map<string, AsaasChargeAttemptSnapshot>> {
+  const map = new Map<string, AsaasChargeAttemptSnapshot>();
+  const ids = [...new Set(installmentIds.map((id) => String(id || '').trim()).filter(Boolean))];
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data, error } = await admin
+      .from(TABLE)
+      .select('installment_id, status, lease_until, asaas_payment_id')
+      .eq('company_id', companyId)
+      .in('installment_id', ids.slice(i, i + 200));
+    if (error) {
+      if (isMissingAttemptTable(error)) return map;
+      throw new Error(error.message || 'Falha ao ler as tentativas de cobrança Asaas.');
+    }
+    for (const row of (data || []) as Array<{
+      installment_id: string;
+      status: AsaasChargeAttemptStatus;
+      lease_until: string;
+      asaas_payment_id: string | null;
+    }>) {
+      map.set(String(row.installment_id), {
+        installmentId: String(row.installment_id),
+        status: row.status,
+        leaseUntilMs: new Date(row.lease_until).getTime(),
+        asaasPaymentId: row.asaas_payment_id,
+      });
+    }
+  }
+  return map;
 }

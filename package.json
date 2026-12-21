@@ -198,6 +198,7 @@
     "test:release-lot": "tsx scripts/mandatory-release-lot-tests.ts",
     "test:sale-edit-fase2": "tsx scripts/mandatory-sale-edit-fase2-tests.ts",
     "test:sale-contract-revision": "tsx scripts/mandatory-sale-contract-revision-tests.ts",
+    "test:asaas-inconclusive-recovery": "tsx scripts/mandatory-asaas-inconclusive-recovery-tests.ts",
     "test:sale-lot-swap": "tsx scripts/mandatory-sale-lot-swap-phase1-tests.ts",
     "test:sale-lot-swap-preview": "tsx scripts/mandatory-sale-lot-swap-preview-tests.ts",
     "test:sale-lot-swap-plan": "tsx scripts/mandatory-sale-lot-swap-plan-tests.ts",
