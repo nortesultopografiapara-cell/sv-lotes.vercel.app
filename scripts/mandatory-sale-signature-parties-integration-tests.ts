@@ -62,6 +62,7 @@ function createFakeSupabase(state: {
     };
     api.in = () => api;
     api.order = () => api;
+    api.limit = () => api;
     api.maybeSingle = async () => {
       if (table === 'companies') {
         if (
