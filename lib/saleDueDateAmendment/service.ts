@@ -1139,14 +1139,14 @@ async function persistSignedPdf(
   admin: SupabaseClient,
   row: DueDateAmendmentRow,
   signature: ContractSignatureRow,
-): Promise<string | null> {
+): Promise<{ path: string | null; created: boolean }> {
   if (row.signed_document_id) {
     const { data } = await admin
       .from('sale_documents')
       .select('storage_path')
       .eq('id', row.signed_document_id)
       .maybeSingle();
-    return str((data as { storage_path?: string } | null)?.storage_path) || null;
+    return { path: str((data as { storage_path?: string } | null)?.storage_path) || null, created: false };
   }
   const pdf = await renderAmendmentPdf(admin, row, signature);
   const documentId = await uploadAmendmentPdf(admin, row, pdf, true);
@@ -1156,7 +1156,7 @@ async function persistSignedPdf(
     .eq('id', row.id)
     .is('signed_document_id', null);
   const { data } = await admin.from('sale_documents').select('storage_path').eq('id', documentId).maybeSingle();
-  return str((data as { storage_path?: string } | null)?.storage_path) || null;
+  return { path: str((data as { storage_path?: string } | null)?.storage_path) || null, created: true };
 }
 
 export type FinalizeOutcome = {
@@ -1197,15 +1197,18 @@ export async function finalizeSignedDueDateAmendment(
 
   let signedDocumentPath: string | null = null;
   try {
-    signedDocumentPath = await persistSignedPdf(admin, row, signature);
-    await logSignatureEvent(admin, {
-      signatureToken: signature.signature_token,
-      signatureSource: 'SALE',
-      signatureRecordId: signature.id,
-      eventType: 'CERTIFICATE_ISSUED',
-      eventDescription: `Certificado de assinatura emitido e anexado ao ${DUE_DATE_AMENDMENT_TITLE} nº ${row.document_number}.`,
-      metadata: { amendmentId: row.id },
-    });
+    const persisted = await persistSignedPdf(admin, row, signature);
+    signedDocumentPath = persisted.path;
+    if (persisted.created) {
+      await logSignatureEvent(admin, {
+        signatureToken: signature.signature_token,
+        signatureSource: 'SALE',
+        signatureRecordId: signature.id,
+        eventType: 'CERTIFICATE_ISSUED',
+        eventDescription: `Certificado de assinatura emitido e anexado ao ${DUE_DATE_AMENDMENT_TITLE} nº ${row.document_number}.`,
+        metadata: { amendmentId: row.id },
+      });
+    }
   } catch (err) {
     console.error('[due-date-amendment] signed_pdf_failed', {
       amendment: row.id.slice(0, 8),
@@ -1263,6 +1266,9 @@ export async function retryApplyDueDateAmendment(
     throw new DueDateAmendmentError('O aditivo ainda não foi enviado para assinatura.', 'NOT_SENT', 409);
   }
   if (row.status === 'APPLIED') {
+    if (!row.signed_document_id) {
+      return finalizeSignedDueDateAmendment(admin, row.signature_id, input.operatorUserId);
+    }
     return { signedDocumentPath: null, status: 'APPLIED', applied: true, message: null };
   }
   if (row.status !== 'SIGNED_PENDING_APPLY' && row.status !== 'APPLY_BLOCKED' && row.status !== 'AWAITING_SIGNATURE') {

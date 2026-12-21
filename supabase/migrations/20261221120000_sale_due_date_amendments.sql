@@ -176,7 +176,12 @@ BEGIN
     IF NOT v_ok THEN
       RAISE EXCEPTION 'Transição de situação do aditivo não permitida: % → %.', OLD.status, NEW.status;
     END IF;
-  ELSIF OLD.status IN ('APPLIED', 'CANCELLED') THEN
+  ELSIF OLD.status = 'CANCELLED'
+     OR (OLD.status = 'APPLIED' AND NOT (
+          OLD.signed_document_id IS NULL
+          AND NEW.signed_document_id IS NOT NULL
+          AND (to_jsonb(NEW) - 'signed_document_id' - 'updated_at') = (to_jsonb(OLD) - 'signed_document_id' - 'updated_at')
+        )) THEN
     RAISE EXCEPTION 'Aditivo encerrado não pode ser alterado.';
   END IF;
 
@@ -184,6 +189,8 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.sale_due_date_amendments_guard() FROM PUBLIC, anon, authenticated;
 
 DROP TRIGGER IF EXISTS sale_due_date_amendments_guard_ins ON public.sale_due_date_amendments;
 CREATE TRIGGER sale_due_date_amendments_guard_ins
@@ -259,6 +266,8 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.guard_charge_emission_during_due_date_amendment() FROM PUBLIC, anon, authenticated;
 
 -- Somente tabelas gravadas ANTES da chamada ao banco (reservas, tentativas e jobs).
 -- Tabelas de persistência pós-emissão (bank_charges, company_asaas_charges, c6_bolepix_official)
