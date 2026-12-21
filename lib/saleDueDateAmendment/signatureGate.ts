@@ -8,6 +8,16 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { SaleContractSignatureError } from '@/lib/saleContractSignatureErrors';
 import { hashTerminationDocumentHtml } from '@/lib/termination-documents/hash';
 
+export const DUE_DATE_AMENDMENT_SIGN_BLOCKED_ERROR = 'DueDateAmendmentSignatureBlockedError';
+
+/** Recusa de negócio do aditivo (não é falha de gravação). */
+export class DueDateAmendmentSignatureBlockedError extends SaleContractSignatureError {
+  constructor(message: string) {
+    super(message);
+    this.name = DUE_DATE_AMENDMENT_SIGN_BLOCKED_ERROR;
+  }
+}
+
 export async function assertDueDateAmendmentReadyToSign(
   admin: SupabaseClient,
   signature: { id?: string | null; contract_id: string },
@@ -32,20 +42,20 @@ export async function assertDueDateAmendmentReadyToSign(
     content_hash: string | null;
   };
   if (row.contract_id !== signature.contract_id) {
-    throw new SaleContractSignatureError('Este link não corresponde ao contrato do aditivo.');
+    throw new DueDateAmendmentSignatureBlockedError('Este link não corresponde ao contrato do aditivo.');
   }
   if (row.status === 'CANCELLED') {
-    throw new SaleContractSignatureError('Este aditivo foi cancelado e não pode mais ser assinado.');
+    throw new DueDateAmendmentSignatureBlockedError('Este aditivo foi cancelado e não pode mais ser assinado.');
   }
   if (row.status === 'EXPIRED') {
-    throw new SaleContractSignatureError('O prazo de assinatura deste aditivo expirou.');
+    throw new DueDateAmendmentSignatureBlockedError('O prazo de assinatura deste aditivo expirou.');
   }
   if (row.status !== 'AWAITING_SIGNATURE') {
-    throw new SaleContractSignatureError('Este aditivo não está disponível para assinatura.');
+    throw new DueDateAmendmentSignatureBlockedError('Este aditivo não está disponível para assinatura.');
   }
   const html = String(row.html_snapshot || '');
   if (!html || !row.content_hash || hashTerminationDocumentHtml(html) !== row.content_hash) {
-    throw new SaleContractSignatureError(
+    throw new DueDateAmendmentSignatureBlockedError(
       'O conteúdo do aditivo não confere com o documento gerado. A assinatura foi bloqueada.',
     );
   }
@@ -60,7 +70,7 @@ export async function assertDueDateAmendmentReadyToSign(
   }
   const res = (check || {}) as { ok?: boolean; message?: string };
   if (res.ok !== true) {
-    throw new SaleContractSignatureError(
+    throw new DueDateAmendmentSignatureBlockedError(
       `A situação da venda mudou depois da geração deste aditivo (${String(res.message || 'divergência')}). A assinatura foi bloqueada; a empresa precisa gerar um novo aditivo.`,
     );
   }

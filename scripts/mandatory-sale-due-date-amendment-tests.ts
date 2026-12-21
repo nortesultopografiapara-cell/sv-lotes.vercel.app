@@ -432,6 +432,15 @@ function expectBlock(input: AmendmentEligibilityInput, code: keyof typeof DUE_DA
   const auth = read('lib/saleDueDateAmendment/apiAuth.ts');
   assert.ok(auth.includes('assertSaleDocumentSaleAccess'), 'isolamento por empresa');
   assert.ok(auth.includes('isPartnerPanelAdmin'), 'escrita só administrador');
+  const gate = read('lib/saleDueDateAmendment/signatureGate.ts');
+  assert.ok(gate.includes("this.name = DUE_DATE_AMENDMENT_SIGN_BLOCKED_ERROR"), 'recusa do aditivo com classe própria');
+  assert.ok(gate.includes("DUE_DATE_AMENDMENT_SIGN_BLOCKED_ERROR = 'DueDateAmendmentSignatureBlockedError'"));
+  const vendorAuth = read('lib/saleContractVendorSignAuth.ts');
+  assert.ok(
+    vendorAuth.includes("err.name === 'DueDateAmendmentSignatureBlockedError'") &&
+      vendorAuth.includes("amendmentBlocked ? 'precondition' : 'persistence_failed'"),
+    'recusa do aditivo vira precondition (400); demais falhas seguem persistence_failed',
+  );
   pass('estático: migration, gatilho pré-emissão, pré-checagens, espelho, rotas');
 }
 
