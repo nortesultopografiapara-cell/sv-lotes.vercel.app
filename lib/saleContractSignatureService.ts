@@ -27,6 +27,7 @@ import {
 import {
   canceledOriginalContractBlocksSignature,
   excludeTerminationSignatures,
+  isDueDateAmendmentSaleSignature,
   isTerminationSaleSignature,
 } from '@/lib/saleContractSignatureDocumentType';
 import {
@@ -487,6 +488,7 @@ async function mirrorSignatureToContract(
   extra?: Partial<Record<string, unknown>>,
 ): Promise<void> {
   if (isTerminationSaleSignature(signature)) return;
+  if (isDueDateAmendmentSaleSignature(signature)) return;
   const patch: Record<string, unknown> = {
     signature_token: signature.signature_token,
     signature_status: signature.signature_status,
@@ -852,6 +854,12 @@ export async function signSaleContractElectronically(
     };
   }
 
+  if (isDueDateAmendmentSaleSignature(signature)) {
+    throw new SaleContractSignatureError(
+      'Utilize o link individual enviado a cada participante para assinar o aditivo.',
+    );
+  }
+
   if (isSaleSignatureBlocked(signature.signature_status)) {
     const msg =
       signature.signature_status === 'SIGNED'
@@ -1050,6 +1058,13 @@ export async function signSaleContractByVendor(
   }
 
   let signatureRow = signature as ContractSignatureRow;
+
+  if (isDueDateAmendmentSaleSignature(signatureRow)) {
+    const { signDueDateAmendmentAsInternalParty } = await import(
+      '@/lib/saleDueDateAmendment/signing'
+    );
+    return signDueDateAmendmentAsInternalParty(supabaseAdmin, signatureRow, input);
+  }
 
   const partiesForVendor = await assertVendorCanSignWithParties(
     supabaseAdmin,
@@ -1571,6 +1586,14 @@ export async function ensureSignedPdfAfterAllPartiesSigned(
       '@/lib/termination-documents/signature'
     );
     return persistSignedTerminationPdf(supabaseAdmin, signatureRow);
+  }
+
+  if (isDueDateAmendmentSaleSignature(signatureRow)) {
+    const { finalizeSignedDueDateAmendment } = await import(
+      '@/lib/saleDueDateAmendment/service'
+    );
+    const outcome = await finalizeSignedDueDateAmendment(supabaseAdmin, signatureRow.id);
+    return outcome.signedDocumentPath;
   }
 
   const contractId = String(signatureRow.contract_id || '');

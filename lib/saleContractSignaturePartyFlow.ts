@@ -53,7 +53,10 @@ import {
   isEstrelaInternalCompanyVendorParty,
   toEstrelaDoSulVendorPartyCreateInputs,
 } from '@/lib/estrelaDoSulContractEsign';
-import { isTerminationSaleSignature } from '@/lib/saleContractSignatureDocumentType';
+import {
+  isDueDateAmendmentSaleSignature,
+  isTerminationSaleSignature,
+} from '@/lib/saleContractSignatureDocumentType';
 import { assertOriginalContractAllowsElectronicSignature } from '@/lib/termination-documents/signatureGate';
 import {
   assertSpouseReadyForSignatureSend,
@@ -104,6 +107,7 @@ export type SignatureProcessRow = {
   tenant_id: string;
   signature_token: string;
   signature_status: SaleSignatureStatus | string;
+  signed_document_type?: string | null;
   signed_at?: string | null;
   signer_name?: string | null;
   signer_document?: string | null;
@@ -1066,7 +1070,12 @@ export async function syncAggregateSignatureStatus(
     ...patch,
   };
 
-  if (isTerminationSaleSignature(signature) || isTerminationSaleSignature(updated)) {
+  if (
+    isTerminationSaleSignature(signature) ||
+    isTerminationSaleSignature(updated) ||
+    isDueDateAmendmentSaleSignature(signature) ||
+    isDueDateAmendmentSaleSignature(updated)
+  ) {
     return { aggregate, signature: updated, parties: list };
   }
 
@@ -1825,13 +1834,20 @@ export async function reissueExternalPartyLink(
       })
       .eq('id', params.signatureId);
 
-    await supabaseAdmin
-      .from('contracts')
-      .update({
-        signature_token: result.token,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', params.contractId);
+    const { data: processKind } = await supabaseAdmin
+      .from('contract_signatures')
+      .select('signed_document_type')
+      .eq('id', params.signatureId)
+      .maybeSingle();
+    if (!isDueDateAmendmentSaleSignature(processKind)) {
+      await supabaseAdmin
+        .from('contracts')
+        .update({
+          signature_token: result.token,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', params.contractId);
+    }
   }
 
   const { data: processRow } = await supabaseAdmin

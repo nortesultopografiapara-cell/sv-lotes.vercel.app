@@ -6,6 +6,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   canceledOriginalContractBlocksSignature,
+  isDueDateAmendmentSaleSignature,
   isSignedSaleContractStatus,
   isTerminationSaleSignature,
 } from '@/lib/saleContractSignatureDocumentType';
@@ -97,6 +98,14 @@ export async function assertOriginalContractAllowsElectronicSignature(
 
   if (isTerminationSaleSignature(signature)) {
     await assertTerminationInstrumentReadyToSign(admin, signature);
+    return;
+  }
+
+  if (isDueDateAmendmentSaleSignature(signature)) {
+    const { assertDueDateAmendmentReadyToSign } = await import(
+      '@/lib/saleDueDateAmendment/signatureGate'
+    );
+    await assertDueDateAmendmentReadyToSign(admin, signature);
     return;
   }
 

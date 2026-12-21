@@ -333,6 +333,8 @@ export function documentTypeLabel(type?: string | null): string {
       return 'Contrato de Venda de Lote';
     case 'TERMO':
       return 'Termo de Desistência, Rescisão Contratual e Acerto Financeiro';
+    case 'ADITIVO_VENCIMENTOS':
+      return 'Termo Aditivo de Alteração de Vencimentos';
     case 'OUTRO':
       return 'Outro documento';
     default:

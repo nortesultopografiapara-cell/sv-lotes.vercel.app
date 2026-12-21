@@ -20,8 +20,9 @@ import { isValidSignerEmail } from '@/lib/saleContractEmailValidation';
 import { resolveSalePublicSignPanel } from '@/lib/saleContractPublicSignUi';
 
 type SaleSignPageData = {
-  documentKind?: 'CONTRATO_VENDA' | 'TERMO';
+  documentKind?: 'CONTRATO_VENDA' | 'TERMO' | 'ADITIVO_VENCIMENTOS';
   documentTitle?: string;
+  documentNumber?: string | null;
   contract: { id: string; number: string; status: string };
   company: { id: string; name: string; cnpj?: string | null } | null;
   lot: { quadra: string; lote: string; project: string };
@@ -68,7 +69,14 @@ function isTerminationSign(data?: SaleSignPageData | null): boolean {
   return data?.documentKind === 'TERMO';
 }
 
+function isAmendmentSign(data?: SaleSignPageData | null): boolean {
+  return data?.documentKind === 'ADITIVO_VENCIMENTOS';
+}
+
 function instrumentTitle(data?: SaleSignPageData | null): string {
+  if (isAmendmentSign(data)) {
+    return data?.documentTitle || 'Termo Aditivo de Alteração de Vencimentos';
+  }
   if (isTerminationSign(data)) {
     return (
       data?.documentTitle ||
@@ -260,9 +268,11 @@ export default function SaleSignContractPage() {
       <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-2xl p-6 text-center">
         <CheckCircle2 className="w-12 h-12 text-emerald-400 mx-auto mb-3" />
         <h3 className="text-lg font-bold text-emerald-300">
-          {isTerminationSign(data)
-            ? 'Termo assinado com sucesso'
-            : 'Contrato assinado com sucesso'}
+          {isAmendmentSign(data)
+            ? 'Aditivo assinado com sucesso'
+            : isTerminationSign(data)
+              ? 'Termo assinado com sucesso'
+              : 'Contrato assinado com sucesso'}
         </h3>
         <p className="text-sm text-gray-300 mt-2">
           Assinado por {data.signature.signerName || signerName || 'comprador'}
@@ -277,7 +287,9 @@ export default function SaleSignContractPage() {
           className="inline-flex items-center gap-2 mt-4 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-sm font-semibold"
         >
           <Download className="w-4 h-4" />
-          {isTerminationSign(data) ? 'Baixar documento assinado' : 'Baixar contrato'}
+          {isTerminationSign(data) || isAmendmentSign(data)
+            ? 'Baixar documento assinado'
+            : 'Baixar contrato'}
         </a>
       </div>
     ) : panelKind === 'awaiting_other_buyers' ? (
@@ -285,7 +297,8 @@ export default function SaleSignContractPage() {
         <CheckCircle2 className="w-12 h-12 text-sky-400 mx-auto mb-3" />
         <h3 className="text-lg font-bold text-sky-300">Sua assinatura foi registrada</h3>
         <p className="text-sm text-gray-300 mt-2">
-          Aguardando a assinatura dos demais participantes do contrato.
+          Aguardando a assinatura dos demais participantes do{' '}
+          {isAmendmentSign(data) ? 'aditivo' : 'contrato'}.
         </p>
         <p className="text-xs text-gray-500 mt-2">
           Assinado por {data.signature.signerName || signerName} em{' '}
@@ -298,7 +311,7 @@ export default function SaleSignContractPage() {
         <h3 className="text-lg font-bold text-amber-300">Sua assinatura foi registrada</h3>
         <p className="text-sm text-gray-300 mt-2">
           Aguardando assinatura da vendedora para concluir o{' '}
-          {isTerminationSign(data) ? 'termo' : 'contrato'}.
+          {isAmendmentSign(data) ? 'aditivo' : isTerminationSign(data) ? 'termo' : 'contrato'}.
         </p>
         <p className="text-xs text-gray-500 mt-2">
           Assinado por {data.signature.signerName || signerName || 'comprador'} em{' '}
@@ -389,6 +402,8 @@ export default function SaleSignContractPage() {
             {data.party?.role === 'WITNESS_1' ||
             data.party?.role === 'WITNESS_2'
               ? 'Li e concordo que estou assinando eletronicamente este contrato na condição de testemunha.'
+              : isAmendmentSign(data)
+                ? 'Li e concordo com os termos deste Termo Aditivo de Alteração de Vencimentos. Declaro ciência de que as demais cláusulas do contrato original permanecem inalteradas.'
               : isTerminationSign(data)
                 ? 'Li e concordo com os termos deste Termo de Desistência, Rescisão Contratual e Acerto Financeiro.'
                 : 'Li e concordo com os termos do contrato de compra e venda.'}
@@ -412,6 +427,8 @@ export default function SaleSignContractPage() {
             : data.party?.role === 'WITNESS_1' ||
                 data.party?.role === 'WITNESS_2'
               ? 'ASSINAR COMO TESTEMUNHA'
+              : isAmendmentSign(data)
+                ? 'ASSINAR ADITIVO'
               : isTerminationSign(data)
                 ? 'ASSINAR TERMO'
                 : 'ASSINAR CONTRATO'}
@@ -454,7 +471,11 @@ export default function SaleSignContractPage() {
           <div className="flex flex-col items-center gap-3 text-gray-400 py-16">
             <Loader2 className="w-8 h-8 animate-spin text-blue-400" />
             <span className="text-sm">
-              {isTerminationSign(data) ? 'Carregando termo…' : 'Carregando contrato…'}
+              {isAmendmentSign(data)
+                ? 'Carregando aditivo…'
+                : isTerminationSign(data)
+                  ? 'Carregando termo…'
+                  : 'Carregando contrato…'}
             </span>
           </div>
         ) : error ? (
@@ -497,10 +518,17 @@ export default function SaleSignContractPage() {
                 <div className="flex items-center gap-2 mb-3">
                   <FileText className="w-5 h-5 text-blue-400 shrink-0" />
                   <h3 className="font-semibold">
-                    {isTerminationSign(data) ? 'Dados do termo' : 'Dados do contrato'}
+                    {isAmendmentSign(data)
+                      ? 'Dados do aditivo'
+                      : isTerminationSign(data)
+                        ? 'Dados do termo'
+                        : 'Dados do contrato'}
                   </h3>
                 </div>
                 <dl className="space-y-2 text-sm">
+                  {isAmendmentSign(data) && data.documentNumber && (
+                    <Row label="Aditivo" value={data.documentNumber} />
+                  )}
                   <Row label="Contrato" value={data.contract.number} />
                   <Row label="Empreendimento" value={data.lot.project} />
                   <Row label="Quadra / Lote" value={`QD ${data.lot.quadra} · LT ${data.lot.lote}`} />

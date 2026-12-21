@@ -5,7 +5,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { parseMissingContractColumn } from '@/lib/contractRegeneration';
 import { resolveCanonicalSaleSignatureStatus } from '@/lib/saleContractDashboardStats';
-import { isTerminationSaleSignature } from '@/lib/saleContractSignatureDocumentType';
+import { isAncillarySaleSignature } from '@/lib/saleContractSignatureDocumentType';
 
 /** Colunas confirmadas em migrations — sem generated_html. */
 export const CONTRACT_LIST_SELECT_CORE = [
@@ -402,7 +402,7 @@ export async function enrichContractsListWithProcessSignatureStatus(
 
   const latestByContract = new Map<string, string>();
   for (const row of data || []) {
-    if (isTerminationSaleSignature(row as { signed_document_type?: string | null })) {
+    if (isAncillarySaleSignature(row as { signed_document_type?: string | null })) {
       continue;
     }
     const cid = String(
