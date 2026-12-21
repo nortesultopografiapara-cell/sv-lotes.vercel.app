@@ -27,6 +27,11 @@ export async function reserveSaleChargeEmission(
     ownerToken?: string;
   },
 ): Promise<{ reservationId: string; ownerToken: string; reused: boolean }> {
+  const { dueDateAmendmentChargeBlockReason } = await import('@/lib/saleDueDateAmendment/service');
+  const amendmentBlock = await dueDateAmendmentChargeBlockReason(admin, input.saleId);
+  if (amendmentBlock) {
+    throw new SaleChargeEmissionReservationError(amendmentBlock, 'DUE_DATE_AMENDMENT_PENDING');
+  }
   const ownerToken = String(input.ownerToken || randomUUID());
   const { data, error } = await admin.rpc('reserve_sale_charge_emission', {
     p_company_id: input.companyId,
@@ -45,6 +50,13 @@ export async function reserveSaleChargeEmission(
       throw new SaleChargeEmissionReservationError(
         'Reserva de emissão ainda não instalada neste ambiente.',
         'MIGRATION_REQUIRED',
+      );
+    }
+    const amendmentRaised = /DUE_DATE_AMENDMENT_PENDING:\s*/.exec(error.message || '');
+    if (amendmentRaised) {
+      throw new SaleChargeEmissionReservationError(
+        (error.message || '').slice(amendmentRaised.index + amendmentRaised[0].length),
+        'DUE_DATE_AMENDMENT_PENDING',
       );
     }
     throw new SaleChargeEmissionReservationError(

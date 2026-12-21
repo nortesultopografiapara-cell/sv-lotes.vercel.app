@@ -693,6 +693,11 @@ export async function emitC6InstallmentBoleto(
     reference: bolepixReference,
     receiptId: installmentId,
   });
+  if (clean(receipt.sale_id)) {
+    const { dueDateAmendmentChargeBlockReason } = await import('@/lib/saleDueDateAmendment/service');
+    const amendmentBlock = await dueDateAmendmentChargeBlockReason(admin, clean(receipt.sale_id));
+    if (amendmentBlock) throw new Error(amendmentBlock);
+  }
   if (!resumeUnsent && !preparedAttempt) {
     const reserved = await admin.rpc('reserve_c6_bolepix', {
       p_company_id: companyId,
