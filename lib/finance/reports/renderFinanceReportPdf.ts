@@ -466,7 +466,7 @@ function drawCompletoWalletMovements(
       headStyles: HEAD,
       columnStyles: {
         0: { cellWidth: 25 },
-        1: { cellWidth: 30 },
+        1: { cellWidth: 30, fontSize: 7.5 },
         2: { cellWidth: 28 },
         3: { cellWidth: 26 },
         4: { cellWidth: 10, halign: 'center' },

@@ -75,7 +75,16 @@ import {
   sumCommissionsForSaleIds,
   type BrokerDashboardPeriod,
   type BrokerSaleDetailRow,
+  isCanceledSale,
 } from '@/lib/brokerDashboardStats';
+
+function saleStatusPdfLabel(status?: string | null): string {
+  const s = String(status || '').trim().toLowerCase();
+  if (!s || s === 'active' || s === 'ativo' || s === 'ativa') return 'Em andamento';
+  if (isCanceledSale({ status: s })) return 'Cancelada';
+  if (s === 'completed' || s === 'concluido' || s === 'concluído' || s === 'concluida' || s === 'concluída') return 'Concluída';
+  return String(status);
+}
 
 export default function CorretoresPage() {
   const { user, loading: authLoading } = useAuth();
@@ -691,20 +700,20 @@ export default function CorretoresPage() {
           startY += 6;
           doc.text(`Total de Vendas no período: ${totalVendasMes}`, 14, startY);
           startY += 6;
+          const formatCurrency = (val: number) => {
+              return val.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+          };
+
           doc.text(
-            `Total Vendido: R$ ${filtered.reduce((acc, c) => acc + (Number(c.vendas_mes_valor) || 0), 0).toLocaleString('pt-BR')}`,
+            `Total Vendido: R$ ${formatCurrency(filtered.reduce((acc, c) => acc + (Number(c.vendas_mes_valor) || 0), 0))}`,
             14,
             startY,
           );
           startY += 6;
-          doc.text(`Total Comissão Paga: R$ ${totalComissoesPagas.toLocaleString('pt-BR')}`, 14, startY);
+          doc.text(`Total Comissão Paga: R$ ${formatCurrency(Number(totalComissoesPagas) || 0)}`, 14, startY);
           startY += 6;
-          doc.text(`Total Comissão Pendente: R$ ${totalComissoesPendentes.toLocaleString('pt-BR')}`, 14, startY);
+          doc.text(`Total Comissão Pendente: R$ ${formatCurrency(Number(totalComissoesPendentes) || 0)}`, 14, startY);
           startY += 10;
-
-          const formatCurrency = (val: number) => {
-              return val.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-          };
 
           doc.setFontSize(9);
           doc.text('Resumo por corretor', 14, startY);
@@ -771,7 +780,7 @@ export default function CorretoresPage() {
                 r.Contrato,
                 r.Data_Venda,
                 formatCurrency(Number(r.Valor_Venda || 0)),
-                r.Status,
+                saleStatusPdfLabel(r.Status),
              ]),
           });
           

@@ -1552,17 +1552,29 @@ export default function FinancePage() {
     let headerY = 40;
 
     // Header Logo/Company
+    const logoBase64 = await loadReportHeaderLogoBase64(tenantData?.logo_url);
+    let companyX = 40;
+    if (logoBase64) {
+      try {
+        const props = doc.getImageProperties(logoBase64);
+        const scale = Math.min(56 / props.width, 28 / props.height);
+        doc.addImage(logoBase64, 'PNG', 40, headerY - 22, props.width * scale, props.height * scale, undefined, 'FAST');
+        companyX = 104;
+      } catch {
+        companyX = 40;
+      }
+    }
     doc.setFontSize(14);
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
     const companyName = tenantData ? (tenantData.razao_social || tenantData.name).toUpperCase() : 'EMPRESA';
-    doc.text(companyName, 40, headerY);
+    doc.text(doc.splitTextToSize(companyName, 388 - companyX)[0], companyX, headerY);
 
     if (tenantData?.cnpj) {
        doc.setFontSize(9);
        doc.setFont('helvetica', 'normal');
        doc.setTextColor(100);
-       doc.text(`CNPJ: ${tenantData.cnpj}`, 40, headerY + 12);
+       doc.text(`CNPJ: ${tenantData.cnpj}`, companyX, headerY + 12);
     }
 
     doc.setFontSize(16);
@@ -1633,6 +1645,21 @@ export default function FinancePage() {
     doc.setFontSize(16);
     doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
     doc.text(formatCurrency(amount), 60, boxY + 152);
+
+    if (displayStatus === 'PAGO') {
+      const paidStr = p.paid_at ? String(p.paid_at).split('T')[0] : '';
+      const paidLabel = paidStr ? new Date(paidStr + 'T12:00:00Z').toLocaleDateString('pt-BR') : '';
+      doc.setDrawColor(39, 174, 96);
+      doc.setFillColor(232, 247, 238);
+      doc.roundedRect(300, boxY + 118, 245, 44, 4, 4, 'FD');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(12);
+      doc.setTextColor(30, 132, 73);
+      doc.text(paidLabel ? `PARCELA PAGA EM ${paidLabel}` : 'PARCELA JÁ PAGA', 312, boxY + 136);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9);
+      doc.text('Não pague este documento novamente.', 312, boxY + 152);
+    }
 
     // Linha Digitavel Simulada
     doc.setFontSize(10);
