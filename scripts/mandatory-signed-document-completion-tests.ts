@@ -605,6 +605,13 @@ async function main(): Promise<void> {
       }
     }
   });
+  await test('fluxo de assinatura não seleciona colunas de HTML inexistentes em contracts', () => {
+    // contracts só tem generated_html e html_content; listar as demais colunas derruba a consulta.
+    for (const file of ['lib/saleContractSignaturePartyFlow.ts', 'lib/saleContractSignedDocument.ts', 'lib/saleContractSignatureService.ts']) {
+      const src = fs.readFileSync(path.join(ROOT, file), 'utf8');
+      assert(!src.includes('CONTRACT_HTML_READ_COLUMNS'), `${file}: select com CONTRACT_HTML_READ_COLUMNS`);
+    }
+  });
   await test('link de assinatura em versão substituída responde 410 com a mensagem', () => {
     const route = fs.readFileSync(path.join(ROOT, 'app/api/sign/sale/[token]/route.ts'), 'utf8');
     assert(route.includes('SUPERSEDED_VERSION_SIGNATURE_MESSAGE') && route.includes('status: 410'), 'rota');

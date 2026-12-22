@@ -16,7 +16,7 @@ import {
 import {
   resolveSaleContractModelFromContext,
 } from '@/lib/contractModel';
-import { CONTRACT_HTML_READ_COLUMNS, readStoredContractHtml } from '@/lib/contractHtmlGlobal';
+import { readStoredContractHtml } from '@/lib/contractHtmlGlobal';
 import {
   assertContractVersionAcceptsSignature,
   assertSignatureContentUnchanged,
@@ -1372,7 +1372,7 @@ export async function signPartyElectronically(
 
   const { data: contract, error: contractErr } = await supabaseAdmin
     .from('contracts')
-    .select(['id', 'contract_number', 'status', 'tenant_id', 'company_id', ...CONTRACT_HTML_READ_COLUMNS].join(', '))
+    .select('*')
     .eq('id', signature.contract_id)
     .single();
 

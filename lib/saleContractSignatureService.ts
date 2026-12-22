@@ -11,7 +11,6 @@ import {
 } from '@/lib/contractRegeneration';
 import {
   contractHtmlLooksLikeFullBody,
-  CONTRACT_HTML_READ_COLUMNS,
   logContractHtmlGlobal,
 } from '@/lib/contractHtmlGlobal';
 import { onlyDigits } from '@/lib/inputMasks';
@@ -109,7 +108,9 @@ export const CONTRACT_SIGNATURE_ACCESS_SELECT = [
   'signature_status',
   'needs_regenerar',
   'version',
-  ...CONTRACT_HTML_READ_COLUMNS,
+  // contracts só possui estas colunas de HTML; listar outras derruba o select.
+  'generated_html',
+  'html_content',
 ].join(', ');
 
 export function logSignatureFinal(
