@@ -371,6 +371,7 @@ export async function applySaleCadastralEdit(
     marital_status: customer.marital_status ?? null,
     civil_state: customer.civil_state ?? null,
     address: customer.address ?? null,
+    ...('address_number' in customerPatch ? { address_number: customer.address_number ?? null } : {}),
     neighborhood: customer.neighborhood ?? null,
     city: customer.city ?? null,
     state: customer.state ?? null,
@@ -382,15 +383,32 @@ export async function applySaleCadastralEdit(
     document: customer.document ?? null,
   };
 
-  const { error: customerUpdateErr } = await admin
+  const { data: customerUpdated, error: customerUpdateErr } = await admin
     .from('customers')
     .update(customerPatch)
     .eq('id', customerId)
-    .eq('tenant_id', input.tenantId);
+    .eq('tenant_id', input.tenantId)
+    .select('id, address_number');
   if (customerUpdateErr) {
     throw new SaleCadastralEditError(
       customerUpdateErr.message,
       'CUSTOMER_UPDATE_FAILED',
+      500,
+    );
+  }
+  const persistedCustomer = (customerUpdated || [])[0] as
+    | { id?: string; address_number?: string | null }
+    | undefined;
+  if (
+    (customerUpdated || []).length !== 1
+    || (
+      'address_number' in customerPatch
+      && (persistedCustomer?.address_number ?? null) !== customerPatch.address_number
+    )
+  ) {
+    throw new SaleCadastralEditError(
+      'Os dados cadastrais não foram gravados no cadastro do cliente. Nenhuma alteração foi confirmada.',
+      'CUSTOMER_UPDATE_NOT_PERSISTED',
       500,
     );
   }

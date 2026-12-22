@@ -284,6 +284,13 @@ function assertPayer(input: C6BoletoCreateInput['payer']): C6BankSlipCreateReque
   return payer;
 }
 
+/** Mesma validação de pagador aplicada a cada boleto, para conferir o cadastro antes de um lote. */
+export function assertC6BoletoPayer(
+  input: C6BoletoCreateInput['payer'],
+): C6BankSlipCreateRequest['payer'] {
+  return assertPayer(input);
+}
+
 function assertOptionalChargeExtras(input: {
   instructions?: string[];
   discount?: C6BankSlipCreateRequest['discount'];

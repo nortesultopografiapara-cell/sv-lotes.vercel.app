@@ -11,6 +11,7 @@ import {
   planC6PendingBoletoInstallments,
 } from '@/lib/banking/c6/c6PendingBoletoBatch';
 import { isC6EmissionActivated } from '@/lib/banking/c6/c6EmissionAuthorization';
+import { assertC6PayersReadyForInstallments } from '@/lib/banking/c6/c6SalePayerReadiness';
 import { resolveSaleChargesProvider } from '@/lib/finance/saleChargesProvider';
 import {
   groupedScheduleFollowsLegacyRules,
@@ -511,6 +512,7 @@ export async function generateMissingSaleChargesBatch(
       alreadyIssuedIds,
     });
     skipped += batch.length - planned.length;
+    await assertC6PayersReadyForInstallments(admin, params.companyId, planned);
     const batchResult = await emitC6PendingBoletosWhenReleased({
       admin,
       companyId: params.companyId,

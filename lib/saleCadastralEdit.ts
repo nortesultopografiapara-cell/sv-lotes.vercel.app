@@ -28,6 +28,7 @@ export const SALE_CADASTRAL_CUSTOMER_FIELDS = [
   'marital_status',
   'civil_state',
   'address',
+  'address_number',
   'neighborhood',
   'city',
   'state',
@@ -59,6 +60,7 @@ export type SaleCadastralFormLike = {
   civil_state?: string | null;
   marital_status?: string | null;
   address?: string | null;
+  address_number?: string | null;
   neighborhood?: string | null;
   city?: string | null;
   state_uf?: string | null;
@@ -303,6 +305,8 @@ export function hasSaleCadastralFormChanges(input: {
     || normText(customer.marital_status ?? customer.civil_state)
       !== normText(form.civil_state ?? form.marital_status)
     || normText(customer.address) !== normText(form.address)
+    || (form.address_number !== undefined
+      && normText(customer.address_number) !== normText(form.address_number))
     || normText(customer.neighborhood) !== normText(form.neighborhood)
     || normText(customer.city) !== normText(form.city)
     || normText(customer.state ?? customer.state_uf) !== normText(form.state_uf)
@@ -359,6 +363,7 @@ const CADASTRAL_FIELD_SPECS: CadastralFieldSpec[] = [
   { key: 'civil_state', same: sameText, persisted: customerValue('marital_status', 'civil_state') },
   { key: 'marital_status', same: sameText, persisted: customerValue('marital_status', 'civil_state') },
   { key: 'address', same: sameText, persisted: customerValue('address') },
+  { key: 'address_number', same: sameText, persisted: customerValue('address_number') },
   { key: 'neighborhood', same: sameText, persisted: customerValue('neighborhood') },
   { key: 'city', same: sameText, persisted: customerValue('city') },
   { key: 'state_uf', same: sameText, persisted: customerValue('state', 'state_uf') },
@@ -467,6 +472,11 @@ export function buildCadastralCustomerPatch(input: {
     address_complement: String(form.address_complement || '').trim() || null,
     trade_name: String(form.trade_name || '').trim() || null,
   };
+
+  // Chamadas que não enviam o campo não podem apagar o número já cadastrado.
+  if (form.address_number !== undefined) {
+    patch.address_number = String(form.address_number ?? '').trim() || null;
+  }
 
   if (input.allowCpfChange && form.cpf_cnpj != null && String(form.cpf_cnpj).trim()) {
     const digits = normDoc(form.cpf_cnpj);

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { authorizeBankingRoute } from '@/lib/banking/bankingRouteGuard';
+import { C6BoletoValidationError } from '@/lib/banking/c6/c6BoletoValidation';
 import { c6PendingBoletoBatchRefusal } from '@/lib/banking/c6/c6PendingBoletoBatch';
 import { resolveSaleChargesProvider } from '@/lib/finance/saleChargesProvider';
 import {
@@ -53,6 +54,9 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ ok: true, ...result });
   } catch (err) {
+    if (err instanceof C6BoletoValidationError) {
+      return NextResponse.json({ error: err.message, fields: err.fields }, { status: 422 });
+    }
     const message = err instanceof Error ? err.message : 'Erro ao gerar boletos C6 pendentes.';
     const status =
       message.includes('Confirmação') ||
