@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { isPublicCompanyImagePath } from '@/lib/storage/publicAssetPath';
 
 // Serves private Supabase Storage files
 export async function GET(req: NextRequest) {
@@ -8,6 +9,12 @@ export async function GET(req: NextRequest) {
 
   if (!path) {
     return new NextResponse('Missing path parameter', { status: 400 });
+  }
+
+  // Rota pública sem autenticação: só imagens de identidade visual. Contratos e demais
+  // documentos do bucket nunca saem por aqui.
+  if (!isPublicCompanyImagePath(path)) {
+    return new NextResponse('File not found', { status: 404 });
   }
 
   // Use service role to bypass RLS for fetching, we'll verify tenant manually or just serve it.
