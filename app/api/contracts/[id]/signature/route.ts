@@ -10,7 +10,7 @@ import {
 } from '@/lib/supabase/server';
 import {
   buildSaleSignatureHistory,
-  ensureSignedPdfAfterAllPartiesSigned,
+  completeSaleContractSignature,
   listSaleContractSignatures,
   logSignatureFinal,
   SaleContractSignatureError,
@@ -229,17 +229,25 @@ export async function GET(
       toPartyStatusSnapshots(partiesRaw),
     );
     let latestStatus = String(latestResponse?.signature_status || '').toUpperCase();
+    let documentStatus: string | null = null;
+    let documentMessage: string | null = null;
+    const contractStatusNow = String((contract as { status?: string | null }).status || '').toLowerCase();
     if (
       latestResponse &&
       (latestStatus === 'SIGNED' || aggregateFromParties === 'SIGNED') &&
-      !pdfSignedUrl
+      (!pdfSignedUrl || !['assinado', 'signed'].includes(contractStatusNow))
     ) {
+      // Retoma conclusão pendente (idempotente). Processo legado não ganha PDF reconstruído.
       try {
-        pdfSignedUrl = await ensureSignedPdfAfterAllPartiesSigned(
+        const completion = await completeSaleContractSignature(
           supabase,
           latestResponse as ContractSignatureRow,
+          { trigger: 'STATUS_CHECK' },
         );
-        if (pdfSignedUrl) {
+        documentStatus = completion.documentStatus;
+        documentMessage = completion.message || null;
+        if (completion.pdfSignedUrl) pdfSignedUrl = completion.pdfSignedUrl;
+        if (completion.documentStatus === 'COMPLETED') {
           latestStatus = 'SIGNED';
           latestResponse = {
             ...latestResponse,
@@ -247,9 +255,11 @@ export async function GET(
           } as ContractSignatureRow;
         }
       } catch (pdfErr) {
-        console.error('[signature-get] ensure_signed_pdf_failed', {
+        documentStatus = 'FAILED';
+        documentMessage = pdfErr instanceof Error ? pdfErr.message : String(pdfErr);
+        console.error('[signature-get] signed_document_completion_failed', {
           contractId: resolvedId.slice(0, 8),
-          message: pdfErr instanceof Error ? pdfErr.message : String(pdfErr),
+          message: documentMessage,
         });
       }
     }
@@ -263,6 +273,8 @@ export async function GET(
       progress,
       vendorDefaults,
       pdfSignedUrl,
+      documentStatus,
+      documentMessage,
       electronicallySigned:
         latestStatus === 'SIGNED' ||
         aggregateFromParties === 'SIGNED' ||

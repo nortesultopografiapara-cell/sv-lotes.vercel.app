@@ -80,10 +80,19 @@ import {
 } from '@/lib/saleContractSignaturePartySlots';
 import { SaleContractSignatureError } from '@/lib/saleContractSignatureErrors';
 import {
-  assertSaleContractBucketReady,
-  buildSignedSaleContractStoragePath,
-  getSaleContractBucket,
-} from '@/lib/saleContractStorage';
+  assertContractVersionAcceptsSignature,
+  assertSignatureContentUnchanged,
+  claimSignatureCompletion,
+  CONTENT_CHANGED_AFTER_SEND_MESSAGE,
+  freezeSignatureDocument,
+  loadSignatureDocument,
+  loadSignedArtifactBySignature,
+  releaseSignatureCompletionWithError,
+  sha256Hex,
+  SIGNED_DOCUMENTS_BUCKET,
+  storeFinalSignedPdf,
+  type SignedArtifactRow,
+} from '@/lib/saleContractSignedDocument';
 
 export { SaleContractSignatureError } from '@/lib/saleContractSignatureErrors';
 export { resolveClientIp, isSignatureExpired };
@@ -99,6 +108,7 @@ export const CONTRACT_SIGNATURE_ACCESS_SELECT = [
   'status',
   'signature_status',
   'needs_regenerar',
+  'version',
   ...CONTRACT_HTML_READ_COLUMNS,
 ].join(', ');
 
@@ -202,50 +212,6 @@ function scheduleSignaturePostInsertWork(
   })();
 }
 
-export async function uploadSignedSaleContractPdf(
-  supabaseAdmin: SupabaseClient,
-  tenantId: string,
-  contractNumber: string,
-  pdfBytes: Uint8Array,
-  contractVersion?: unknown,
-): Promise<string> {
-  const bucket = await assertSaleContractBucketReady(supabaseAdmin);
-  const storagePath = buildSignedSaleContractStoragePath(tenantId, contractNumber, contractVersion);
-  const fileBody = Buffer.from(pdfBytes);
-
-  const { error: uploadError } = await supabaseAdmin.storage
-    .from(bucket)
-    .upload(storagePath, fileBody, {
-      contentType: 'application/pdf',
-      upsert: true,
-      cacheControl: '3600',
-    });
-
-  if (uploadError) {
-    throw new SaleContractSignatureError(
-      `Falha ao salvar PDF assinado no Storage (${getSaleContractBucket()}): ${uploadError.message}`,
-      'storage',
-    );
-  }
-
-  const { data: signedData, error: signError } = await supabaseAdmin.storage
-    .from(bucket)
-    .createSignedUrl(storagePath, 60 * 60 * 24 * 365);
-
-  if (signError || !signedData?.signedUrl) {
-    const { data: publicData } = supabaseAdmin.storage
-      .from(bucket)
-      .getPublicUrl(storagePath);
-    if (publicData?.publicUrl) return publicData.publicUrl;
-    throw new SaleContractSignatureError(
-      `PDF enviado, mas não foi possível gerar URL do arquivo (${getSaleContractBucket()}).`,
-      'storage',
-    );
-  }
-
-  return signedData.signedUrl;
-}
-
 async function recordSaleContractSignatureAudit(
   supabaseAdmin: SupabaseClient,
   params: {
@@ -335,6 +301,9 @@ export type ContractSignatureRow = {
   vendor_ip_country?: string | null;
   vendor_signed_at_iso?: string | null;
   vendor_signature_event_id?: string | null;
+  /** Conteúdo congelado no envio (contract_signature_documents). */
+  document_id?: string | null;
+  document_html_sha256?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -701,6 +670,15 @@ export async function sendSaleContractForSignature(
   let spouseSignUrl: string | null = null;
   let parties: Awaited<ReturnType<typeof listSignatureParties>> = [];
   try {
+    mark('freeze_document');
+    const frozen = await freezeSignatureDocument(supabaseAdmin, {
+      contractRow: { ...contractRow, id: resolvedId, tenant_id: tenantId },
+      signatureId: String(signature.id),
+      html: storedHtml || '',
+    });
+    signature.document_id = frozen.id;
+    signature.document_html_sha256 = frozen.html_sha256;
+
     const partyResult = await createSignaturePartiesAfterSend(supabaseAdmin, {
       signature,
       contractRow,
@@ -716,7 +694,7 @@ export async function sendSaleContractForSignature(
       });
     }
   } catch (partyErr) {
-    // Rollback do processo se a validação/criação de parties falhar
+    // Rollback do processo se o congelamento ou a criação de parties falhar
     const rollbackAt = new Date().toISOString();
     await supabaseAdmin
       .from('contract_signatures')
@@ -725,13 +703,11 @@ export async function sendSaleContractForSignature(
         updated_at: rollbackAt,
       })
       .eq('id', signature.id);
-    if (contractRevision) {
-      await supabaseAdmin
-        .from('contract_signature_parties')
-        .update({ status: 'CANCELLED', cancelled_at: rollbackAt, updated_at: rollbackAt })
-        .eq('contract_signature_id', signature.id)
-        .in('status', ['PENDING', 'VIEWED']);
-    }
+    await supabaseAdmin
+      .from('contract_signature_parties')
+      .update({ status: 'CANCELLED', cancelled_at: rollbackAt, updated_at: rollbackAt })
+      .eq('contract_signature_id', signature.id)
+      .in('status', ['PENDING', 'VIEWED']);
     if (partyErr instanceof revisionService.ContractRevisionError) {
       throw new SaleContractSignatureError(partyErr.message);
     }
@@ -834,6 +810,8 @@ export async function signSaleContractElectronically(
   awaitingVendor?: boolean;
   awaitingOtherBuyers?: boolean;
   partyRole?: string | null;
+  documentStatus?: SaleSignatureDocumentStatus;
+  documentMessage?: string | null;
 }> {
   const signature = await getSaleSignatureByToken(supabaseAdmin, token);
   if (!signature) {
@@ -858,18 +836,27 @@ export async function signSaleContractElectronically(
       input,
     );
 
+    let documentStatus: SaleSignatureDocumentStatus | undefined;
+    let documentMessage: string | null = null;
     if (result.aggregate === 'SIGNED') {
       try {
-        await ensureSignedPdfAfterAllPartiesSigned(
+        const completion = await completeSaleContractSignature(
           supabaseAdmin,
           result.signature as ContractSignatureRow,
+          { trigger: 'SIGNING_ACT' },
         );
+        documentStatus = completion.documentStatus;
+        documentMessage = completion.documentStatus === 'COMPLETED' ? null : completion.message || null;
       } catch (pdfErr) {
+        documentStatus = 'FAILED';
+        documentMessage = pdfErr instanceof Error ? pdfErr.message : String(pdfErr);
         console.error('[SALE_CONTRACT_SIGN] finalize_pdf_after_parties_failed', {
-          message:
-            pdfErr instanceof Error ? pdfErr.message : String(pdfErr),
+          message: documentMessage,
           signatureId: String(result.signature.id || '').slice(0, 8),
         });
+      }
+      if (documentStatus !== 'COMPLETED') {
+        documentMessage = SIGNED_DOCUMENT_PENDING_MESSAGE;
       }
     }
 
@@ -878,6 +865,8 @@ export async function signSaleContractElectronically(
       awaitingVendor: result.awaitingVendor,
       awaitingOtherBuyers: result.awaitingOtherBuyers,
       partyRole: result.party.role,
+      documentStatus,
+      documentMessage,
     };
   }
 
@@ -947,6 +936,13 @@ export async function signSaleContractElectronically(
       'Contrato aguardando assinatura do vendedor.',
     );
   }
+  assertContractVersionAcceptsSignature(contractStatus, signature);
+  const frozenDocument = isTerminationSaleSignature(signature)
+    ? null
+    : await assertSignatureContentUnchanged(supabaseAdmin, {
+        signatureId: String(signature.id),
+        currentHtml: readStoredContractHtml(contractRow),
+      });
 
   const signedAt = new Date().toISOString();
   const hashPayload = buildSignatureHashPayload({
@@ -958,6 +954,7 @@ export async function signSaleContractElectronically(
     signedAt,
     ipAddress: input.ipAddress || '',
     party: 'CLIENT',
+    documentSha256: frozenDocument?.html_sha256 || null,
   });
   const signatureHash = await computeSignatureHash(hashPayload);
 
@@ -999,20 +996,8 @@ export async function signSaleContractElectronically(
     );
   }
 
-  await supabaseAdmin
-    .from('contracts')
-    .update({
-      status: 'client_signed',
-      signature_status: 'CLIENT_SIGNED',
-      signed_at: signedAt,
-      signed_by_name: signerName,
-      signed_by_cpf: signerDocument,
-      signed_ip: input.ipAddress || null,
-      signed_user_agent: input.userAgent || null,
-      updated_at: signedAt,
-    })
-    .eq('id', signature.contract_id);
-
+  // Assinatura parcial atualiza só o espelho (signature_status/signed_*); o status contratual
+  // muda apenas na conclusão documental.
   const signedSignature = updatedSignature as ContractSignatureRow;
 
   await mirrorSignatureToContract(supabaseAdmin, signature.contract_id, signedSignature);
@@ -1066,6 +1051,7 @@ export async function signSaleContractByVendor(
 ): Promise<{
   signature: ContractSignatureRow;
   pdfSignedUrl: string | null;
+  documentStatus?: SaleSignatureDocumentStatus;
 }> {
   const { data: signature, error: sigErr } = await supabaseAdmin
     .from('contract_signatures')
@@ -1079,6 +1065,42 @@ export async function signSaleContractByVendor(
   }
 
   let signatureRow = signature as ContractSignatureRow;
+  const isTermination = isTerminationSaleSignature(signatureRow);
+
+  // Processo já assinado: só retoma a conclusão documental (nunca reassina nem regenera legado).
+  if (!isTermination && String(signatureRow.signature_status || '').toUpperCase() === 'SIGNED') {
+    const retry = await completeSaleContractSignature(supabaseAdmin, signatureRow, {
+      trigger: 'MANUAL_RETRY',
+    });
+    if (retry.documentStatus !== 'COMPLETED' && retry.documentStatus !== 'LEGACY') {
+      throw new SaleContractSignatureError(
+        retry.documentStatus === 'IN_PROGRESS'
+          ? 'A conclusão desta assinatura já está em andamento. Aguarde alguns instantes.'
+          : retry.documentStatus === 'NOT_READY'
+            ? 'Ainda há participantes pendentes neste processo de assinatura.'
+            : `${SIGNED_DOCUMENT_PENDING_MESSAGE} ${retry.message || ''}`.trim(),
+        'storage',
+      );
+    }
+    return { signature: signatureRow, pdfSignedUrl: retry.pdfSignedUrl, documentStatus: retry.documentStatus };
+  }
+
+  let frozenDocumentSha: string | null = null;
+  if (!isTermination) {
+    const { data: contractForGate } = await supabaseAdmin
+      .from('contracts')
+      .select('*')
+      .eq('id', contractId)
+      .maybeSingle();
+    if (!contractForGate) throw new SaleContractSignatureError('Contrato não encontrado.');
+    const gateRow = contractForGate as Record<string, unknown>;
+    assertContractVersionAcceptsSignature(gateRow.status, signatureRow);
+    const frozen = await assertSignatureContentUnchanged(supabaseAdmin, {
+      signatureId: String(signatureRow.id),
+      currentHtml: readStoredContractHtml(gateRow),
+    });
+    frozenDocumentSha = frozen?.html_sha256 || null;
+  }
 
   if (
     !isTerminationSaleSignature(signatureRow) &&
@@ -1141,6 +1163,7 @@ export async function signSaleContractByVendor(
         signedAt,
         ipAddress: input.ipAddress || '',
         party: 'PROVIDER',
+        documentSha256: frozenDocumentSha,
       }),
     );
     await markIntervenientPartySigned(supabaseAdmin, allPartiesListed, {
@@ -1269,27 +1292,16 @@ export async function signSaleContractByVendor(
   ) {
     throw new SaleContractSignatureError('Contrato cancelado. Assinatura não permitida.');
   }
-  if (isTerminationSaleSignature(signatureRow)) {
+  if (isTermination) {
     await assertTerminationInstrumentReadyToSign(supabaseAdmin, signatureRow);
   }
-  // Idempotência: já concluído com PDF → devolver sem duplicar eventos/certificado.
+  // Idempotência: contrato já concluído com PDF → devolver sem duplicar eventos/certificado.
   // TERMO não usa contracts.pdf_signed_url (artefato DESISTENCIA_ASSINADO).
-  if (!isTerminationSaleSignature(signatureRow)) {
-    if (
-      String(signatureRow.signature_status || '').toUpperCase() === 'SIGNED' &&
-      contractRow.pdf_signed_url
-    ) {
-      return {
-        signature: signatureRow,
-        pdfSignedUrl: String(contractRow.pdf_signed_url),
-      };
-    }
-    if (['assinado', 'signed'].includes(contractStatus) && contractRow.pdf_signed_url) {
-      return {
-        signature: signatureRow,
-        pdfSignedUrl: String(contractRow.pdf_signed_url),
-      };
-    }
+  if (!isTermination && ['assinado', 'signed'].includes(contractStatus) && contractRow.pdf_signed_url) {
+    return {
+      signature: signatureRow,
+      pdfSignedUrl: String(contractRow.pdf_signed_url),
+    };
   }
 
   // Multi-VENDOR (ARAGUAIA): marca só a party correspondente; PDF só quando todos assinaram.
@@ -1306,6 +1318,7 @@ export async function signSaleContractByVendor(
         signedAt: vendorSignedAtEarly,
         ipAddress: input.ipAddress || '',
         party: 'PROVIDER',
+        documentSha256: frozenDocumentSha,
       }),
     );
     await markVendorPartySigned(supabaseAdmin, partiesForVendor, {
@@ -1387,6 +1400,7 @@ export async function signSaleContractByVendor(
     signedAt: vendorSignedAt,
     ipAddress: input.ipAddress || '',
     party: 'PROVIDER',
+    documentSha256: frozenDocumentSha,
   });
   const vendorHash = await computeSignatureHash(vendorHashPayload);
 
@@ -1414,48 +1428,12 @@ export async function signSaleContractByVendor(
     certificate_status: 'VALIDADO',
   } as ContractSignatureRow;
 
-  const signContext = await loadSaleSignPageContext(supabaseAdmin, previewSignature);
-  const { pdf } = await loadSaleContractPdfForSign(
-    supabaseAdmin,
-    contractId,
-    {
-      signature: previewSignature,
-      signContext,
-    },
-  );
-
   const contractNumber = String(contractRow.contract_number || '');
   if (!tenantId) {
     throw new SaleContractSignatureError(
       'Contrato sem empresa (tenant). Não é possível salvar o PDF assinado.',
       'validation',
     );
-  }
-
-  // PDF/Storage ANTES de marcar VENDOR/processo como SIGNED — falha não deixa estado parcial.
-  let pdfSignedUrl: string;
-  try {
-    pdfSignedUrl = await uploadSignedSaleContractPdf(
-      supabaseAdmin,
-      tenantId,
-      contractNumber,
-      pdf,
-      contractRow.version,
-    );
-  } catch (err) {
-    const message =
-      err instanceof SaleContractSignatureError
-        ? err.message
-        : err instanceof Error
-          ? err.message
-          : 'Falha ao gerar/salvar PDF assinado.';
-    console.error('[SALE_CONTRACT_SIGN] vendor_pdf_or_storage_failed', {
-      contractId: contractId.slice(0, 8),
-      message,
-    });
-    throw err instanceof SaleContractSignatureError
-      ? err
-      : new SaleContractSignatureError(message, 'storage');
   }
 
   const alreadyProcessSigned =
@@ -1465,10 +1443,25 @@ export async function signSaleContractByVendor(
       String(p.role).toUpperCase() === 'VENDOR' &&
       String(p.status).toUpperCase() === 'SIGNED',
   );
+  const markVendorPartyNow =
+    partiesForVendor.length > 0 && !vendorAlreadyOnParties && !intervenientJustCompletedProcess;
 
-  const { data: updatedSignature, error: signErr } = await supabaseAdmin
-    .from('contract_signatures')
-    .update({
+  let finalSignature: ContractSignatureRow = signatureRow;
+  // Registra a assinatura do vendedor no processo e na party. Em processo já SIGNED
+  // (multi-vendor/intervenient) não sobrescreve evidência de vendedor já gravada.
+  const recordVendorSignature = async (): Promise<void> => {
+    if (markVendorPartyNow) {
+      await markVendorPartySigned(supabaseAdmin, partiesForVendor, {
+        vendorName,
+        vendorDocument,
+        vendorEmail,
+        ipAddress: input.ipAddress,
+        userAgent: input.userAgent,
+        signatureHash: vendorHash,
+        signedAt: vendorSignedAt,
+      });
+    }
+    const vendorPatch = {
       vendor_signer_name: vendorName,
       vendor_signer_email: vendorEmail,
       vendor_signer_document: vendorDocument,
@@ -1482,30 +1475,61 @@ export async function signSaleContractByVendor(
       signature_hash: clientHash,
       certificate_status: 'VALIDADO',
       updated_at: vendorSignedAt,
-    })
-    .eq('id', signatureRow.id)
-    .select('*')
-    .single();
+    };
+    let query = supabaseAdmin.from('contract_signatures').update(vendorPatch).eq('id', signatureRow.id);
+    if (alreadyProcessSigned) query = query.is('vendor_signed_at', null);
+    const { error: signErr } = await query;
+    if (signErr) {
+      throw new SaleContractSignatureError(
+        `Falha ao registrar assinatura do vendedor: ${signErr.message}`,
+        'db_save',
+      );
+    }
+    const { data: reloaded, error: reloadErr } = await supabaseAdmin
+      .from('contract_signatures')
+      .select('*')
+      .eq('id', signatureRow.id)
+      .single();
+    if (reloadErr || !reloaded || String((reloaded as ContractSignatureRow).signature_status).toUpperCase() !== 'SIGNED') {
+      throw new SaleContractSignatureError(
+        `Falha ao confirmar assinatura do vendedor: ${reloadErr?.message || 'processo não ficou assinado'}`,
+        'db_save',
+      );
+    }
+    finalSignature = reloaded as ContractSignatureRow;
+  };
 
-  if (signErr || !updatedSignature) {
-    throw new SaleContractSignatureError(
-      `Falha ao registrar assinatura do vendedor: ${signErr?.message || 'sem retorno'}`,
-      'db_save',
-    );
+  let pdfSignedUrl: string | null = null;
+  let completion: SaleSignatureCompletionResult;
+  if (isTermination) {
+    await recordVendorSignature();
+    try {
+      completion = await completeSaleContractSignature(supabaseAdmin, finalSignature, {
+        trigger: 'SIGNING_ACT',
+      });
+    } catch (termErr) {
+      completion = {
+        documentStatus: 'FAILED',
+        pdfSignedUrl: null,
+        message: termErr instanceof Error ? termErr.message : String(termErr),
+      };
+    }
+  } else {
+    // PDF gerado ANTES de registrar a assinatura: falha na geração não deixa assinatura parcial.
+    completion = await completeSaleContractSignature(supabaseAdmin, signatureRow, {
+      trigger: 'SIGNING_ACT',
+      generatePdf: async () => {
+        const signContext = await loadSaleSignPageContext(supabaseAdmin, previewSignature);
+        const { pdf } = await loadSaleContractPdfForSign(supabaseAdmin, contractId, {
+          signature: previewSignature,
+          signContext,
+        });
+        return pdf;
+      },
+      beforeStore: recordVendorSignature,
+    });
   }
-
-  const finalSignature = updatedSignature as ContractSignatureRow;
-
-  await supabaseAdmin
-    .from('contracts')
-    .update({
-      status: 'assinado',
-      signature_status: 'SIGNED',
-      signed_at: vendorSignedAt,
-      pdf_signed_url: pdfSignedUrl,
-      updated_at: vendorSignedAt,
-    })
-    .eq('id', contractId);
+  pdfSignedUrl = completion.pdfSignedUrl;
 
   const saleId = contractRow.sale_id as string | undefined;
   if (saleId) {
@@ -1533,20 +1557,7 @@ export async function signSaleContractByVendor(
     });
   }
 
-  if (
-    partiesForVendor.length > 0 &&
-    !vendorAlreadyOnParties &&
-    !intervenientJustCompletedProcess
-  ) {
-    await markVendorPartySigned(supabaseAdmin, partiesForVendor, {
-      vendorName,
-      vendorDocument,
-      vendorEmail,
-      ipAddress: input.ipAddress,
-      userAgent: input.userAgent,
-      signatureHash: vendorHash,
-      signedAt: vendorSignedAt,
-    });
+  if (markVendorPartyNow) {
     await logSignatureEvent(supabaseAdmin, {
       signatureToken: signatureRow.signature_token,
       signatureSource: 'SALE',
@@ -1595,51 +1606,50 @@ export async function signSaleContractByVendor(
     });
   }
 
-  const { finalizeContractRevisionAfterSignature } = await import(
-    '@/lib/saleContractRevision/service'
-  );
-  await finalizeContractRevisionAfterSignature(supabaseAdmin, finalSignature);
+  if (completion.documentStatus !== 'COMPLETED') {
+    // Assinatura registrada, documento definitivo pendente: não reportar sucesso integral.
+    throw new SaleContractSignatureError(
+      `Assinatura do vendedor registrada. ${SIGNED_DOCUMENT_PENDING_MESSAGE}${
+        completion.message ? ` Detalhe: ${completion.message}` : ''
+      }`,
+      'storage',
+    );
+  }
 
-  return { signature: finalSignature, pdfSignedUrl };
+  return { signature: finalSignature, pdfSignedUrl, documentStatus: completion.documentStatus };
 }
 
+export type SaleSignatureDocumentStatus =
+  | 'COMPLETED'
+  | 'IN_PROGRESS'
+  | 'FAILED'
+  | 'NOT_READY'
+  | 'LEGACY';
+
+export type SaleSignatureCompletionResult = {
+  documentStatus: SaleSignatureDocumentStatus;
+  pdfSignedUrl: string | null;
+  artifactId?: string | null;
+  pdfSha256?: string | null;
+  message?: string | null;
+};
+
+export const SIGNED_DOCUMENT_PENDING_MESSAGE =
+  'Assinaturas registradas. O documento definitivo ainda não foi armazenado; a conclusão será repetida com segurança.';
+
 /**
- * Quando todas as parties (incl. N VENDORs ARAGUAIA) já estão SIGNED via links públicos,
- * gera e persiste o PDF assinado com certificado — sem exigir sign-vendor admin.
+ * Prazo do link gravado em contracts.pdf_signed_url (compatibilidade, mesmo prazo anterior).
+ * Visualização/download usam o arquivo definitivo via rotas autenticadas, não este link.
  */
-export async function ensureSignedPdfAfterAllPartiesSigned(
+const SIGNED_PDF_LINK_SECONDS = 60 * 60 * 24 * 365;
+
+const CONTRACT_STATUSES_THAT_BECOME_SIGNED = new Set(['', 'ativo', 'active', 'client_signed']);
+
+async function buildDefaultSignedPdf(
   supabaseAdmin: SupabaseClient,
+  contractId: string,
   signatureRow: ContractSignatureRow,
-): Promise<string | null> {
-  if (isTerminationSaleSignature(signatureRow)) {
-    const { persistSignedTerminationPdf } = await import(
-      '@/lib/termination-documents/signature'
-    );
-    return persistSignedTerminationPdf(supabaseAdmin, signatureRow);
-  }
-
-  const contractId = String(signatureRow.contract_id || '');
-  if (!contractId) return null;
-
-  const { data: contract } = await supabaseAdmin
-    .from('contracts')
-    .select('*')
-    .eq('id', contractId)
-    .maybeSingle();
-  if (!contract) return null;
-
-  const contractRow = contract as Record<string, unknown>;
-  if (String(contractRow.pdf_signed_url || '').trim()) {
-    const { finalizeContractRevisionAfterSignature } = await import(
-      '@/lib/saleContractRevision/service'
-    );
-    await finalizeContractRevisionAfterSignature(supabaseAdmin, signatureRow);
-    return String(contractRow.pdf_signed_url);
-  }
-
-  const tenantId = String(contractRow.tenant_id || contractRow.company_id || '');
-  if (!tenantId) return null;
-
+): Promise<Uint8Array> {
   const parties = await listSignatureParties(supabaseAdmin, signatureRow.id);
   const vendors = parties.filter((p) => String(p.role).toUpperCase() === 'VENDOR');
   const lastVendor = [...vendors]
@@ -1667,49 +1677,280 @@ export async function ensureSignedPdfAfterAllPartiesSigned(
       signatureRow.vendor_ip_address || lastVendor?.ip_address || null,
   } as ContractSignatureRow;
 
-  const signContext = await loadSaleSignPageContext(
-    supabaseAdmin,
-    previewSignature,
-  );
+  const signContext = await loadSaleSignPageContext(supabaseAdmin, previewSignature);
   const { pdf } = await loadSaleContractPdfForSign(supabaseAdmin, contractId, {
     signature: previewSignature,
     signContext,
   });
+  return pdf;
+}
 
-  const contractNumber = String(contractRow.contract_number || '');
-  const pdfSignedUrl = await uploadSignedSaleContractPdf(
-    supabaseAdmin,
-    tenantId,
-    contractNumber,
-    pdf,
-    contractRow.version,
-  );
+async function isProcessFullySigned(
+  supabaseAdmin: SupabaseClient,
+  signatureRow: ContractSignatureRow,
+): Promise<boolean> {
+  const parties = await listSignatureParties(supabaseAdmin, signatureRow.id);
+  if (parties.length > 0) {
+    const { computeAggregateSaleSignatureStatus, toPartyStatusSnapshots } = await import(
+      '@/lib/saleContractSignaturePartyStatus'
+    );
+    return computeAggregateSaleSignatureStatus(toPartyStatusSnapshots(parties)) === 'SIGNED';
+  }
+  return String(signatureRow.signature_status || '').toUpperCase() === 'SIGNED';
+}
 
-  await supabaseAdmin
+/**
+ * Espelha a conclusão no contrato e no processo. Idempotente: repetido em cada consulta
+ * enquanto o espelho não estiver confirmado. Status só vira `assinado` em contrato vigente
+ * ou nova versão ativa — nunca reativa versão substituída ou cancelada.
+ */
+async function applySignedDocumentMirrors(
+  supabaseAdmin: SupabaseClient,
+  input: {
+    contractRow: Record<string, unknown>;
+    signatureRow: ContractSignatureRow;
+    artifact: SignedArtifactRow;
+    firstCompletion: boolean;
+  },
+): Promise<{ pdfSignedUrl: string | null; mirrorError: string | null }> {
+  const contractId = String(input.contractRow.id);
+  let pdfSignedUrl = String(input.contractRow.pdf_signed_url || '').trim() || null;
+  const patch: Record<string, unknown> = { signature_status: 'SIGNED' };
+  const currentStatus = String(input.contractRow.status || '').trim().toLowerCase();
+  if (CONTRACT_STATUSES_THAT_BECOME_SIGNED.has(currentStatus)) patch.status = 'assinado';
+
+  if (!pdfSignedUrl && input.artifact.pdf_storage_path) {
+    const bucket = input.artifact.pdf_storage_bucket || SIGNED_DOCUMENTS_BUCKET;
+    const { data } = await supabaseAdmin.storage
+      .from(bucket)
+      .createSignedUrl(input.artifact.pdf_storage_path, SIGNED_PDF_LINK_SECONDS);
+    if (data?.signedUrl) {
+      pdfSignedUrl = data.signedUrl;
+      patch.pdf_signed_url = pdfSignedUrl;
+    }
+  }
+
+  let mirrorError: string | null = null;
+  const { error: contractErr } = await supabaseAdmin
     .from('contracts')
-    .update({
-      status: 'assinado',
-      signature_status: 'SIGNED',
-      pdf_signed_url: pdfSignedUrl,
-      updated_at: new Date().toISOString(),
-    })
+    .update(patch)
     .eq('id', contractId);
+  if (contractErr) mirrorError = `contrato: ${contractErr.message}`;
 
-  await supabaseAdmin
+  const { error: processErr } = await supabaseAdmin
     .from('contract_signatures')
     .update({
       signature_status: 'SIGNED',
       certificate_status: 'VALIDADO',
       updated_at: new Date().toISOString(),
     })
-    .eq('id', signatureRow.id);
+    .eq('id', input.signatureRow.id);
+  if (processErr) mirrorError = [mirrorError, `processo: ${processErr.message}`].filter(Boolean).join('; ');
 
-  const { finalizeContractRevisionAfterSignature } = await import(
-    '@/lib/saleContractRevision/service'
-  );
-  await finalizeContractRevisionAfterSignature(supabaseAdmin, signatureRow);
+  if (mirrorError) {
+    console.error('[SIGNED_DOCUMENT] mirror_failed', { contractId: contractId.slice(0, 8), mirrorError });
+  }
 
-  return pdfSignedUrl;
+  if (input.firstCompletion) {
+    const tenantId = String(input.contractRow.tenant_id || input.contractRow.company_id || '');
+    const { error: auditErr } = await supabaseAdmin.from('audit_logs').insert({
+      tenant_id: tenantId,
+      company_id: tenantId,
+      user_id: null,
+      action: 'CONTRACT_SIGNED_DOCUMENT_STORED',
+      module: 'CONTRACTS',
+      reference_id: contractId,
+      description: [
+        `Contrato ${String(input.contractRow.contract_number || '')}`,
+        `processo ${String(input.signatureRow.id).slice(0, 8)}`,
+        `PDF SHA-256 ${input.artifact.pdf_sha256}`,
+        `conteúdo SHA-256 ${input.artifact.html_sha256}`,
+        input.artifact.content_frozen ? 'conteúdo congelado no envio' : 'processo anterior ao congelamento',
+        input.artifact.pdf_storage_path,
+      ].join(' | '),
+    });
+    if (auditErr) console.warn('[SIGNED_DOCUMENT] audit_log', auditErr.message);
+  }
+
+  if (!mirrorError) {
+    const { finalizeContractRevisionAfterSignature } = await import(
+      '@/lib/saleContractRevision/service'
+    );
+    await finalizeContractRevisionAfterSignature(supabaseAdmin, input.signatureRow);
+  }
+
+  return { pdfSignedUrl, mirrorError };
+}
+
+/**
+ * Conclusão documental da assinatura: gera o PDF uma única vez, grava sem sobrescrever,
+ * registra SHA-256 e só então marca o contrato como assinado.
+ *
+ * - `SIGNING_ACT`: chamado no ato da última assinatura.
+ * - `STATUS_CHECK`/`MANUAL_RETRY`: só retoma conclusões já iniciadas ou processos com
+ *   conteúdo congelado; processo legado não ganha PDF reconstruído.
+ * - `generatePdf`/`beforeStore`: fluxo do vendedor, que gera o PDF antes de registrar a
+ *   própria assinatura (falha na geração não deixa assinatura registrada).
+ */
+export async function completeSaleContractSignature(
+  supabaseAdmin: SupabaseClient,
+  signatureInput: ContractSignatureRow,
+  options: {
+    trigger: 'SIGNING_ACT' | 'STATUS_CHECK' | 'MANUAL_RETRY';
+    generatePdf?: () => Promise<Uint8Array>;
+    beforeStore?: () => Promise<void>;
+  },
+): Promise<SaleSignatureCompletionResult> {
+  if (isTerminationSaleSignature(signatureInput)) {
+    const { persistSignedTerminationPdf } = await import(
+      '@/lib/termination-documents/signature'
+    );
+    const url = await persistSignedTerminationPdf(supabaseAdmin, signatureInput);
+    return { documentStatus: url ? 'COMPLETED' : 'NOT_READY', pdfSignedUrl: url };
+  }
+
+  const { data: freshProcess } = await supabaseAdmin
+    .from('contract_signatures')
+    .select('*')
+    .eq('id', signatureInput.id)
+    .maybeSingle();
+  const signatureRow = (freshProcess as ContractSignatureRow) || signatureInput;
+  const contractId = String(signatureRow.contract_id || '');
+  if (!contractId) {
+    return { documentStatus: 'FAILED', pdfSignedUrl: null, message: 'Processo sem contrato.' };
+  }
+  const { data: contract } = await supabaseAdmin
+    .from('contracts')
+    .select('*')
+    .eq('id', contractId)
+    .maybeSingle();
+  if (!contract) {
+    return { documentStatus: 'FAILED', pdfSignedUrl: null, message: 'Contrato não encontrado.' };
+  }
+  const contractRow = contract as Record<string, unknown>;
+  const tenantId = String(contractRow.tenant_id || contractRow.company_id || '');
+
+  const existing = await loadSignedArtifactBySignature(supabaseAdmin, String(signatureRow.id));
+  if (existing?.status === 'COMPLETED') {
+    const mirrors = await applySignedDocumentMirrors(supabaseAdmin, {
+      contractRow,
+      signatureRow,
+      artifact: existing,
+      firstCompletion: false,
+    });
+    return {
+      documentStatus: 'COMPLETED',
+      pdfSignedUrl: mirrors.pdfSignedUrl,
+      artifactId: existing.id,
+      pdfSha256: existing.pdf_sha256,
+      message: mirrors.mirrorError,
+    };
+  }
+
+  if (!options.beforeStore && !(await isProcessFullySigned(supabaseAdmin, signatureRow))) {
+    return { documentStatus: 'NOT_READY', pdfSignedUrl: null };
+  }
+
+  const frozen = await loadSignatureDocument(supabaseAdmin, String(signatureRow.id));
+  if (options.trigger !== 'SIGNING_ACT' && !frozen && !existing) {
+    return {
+      documentStatus: 'LEGACY',
+      pdfSignedUrl: String(contractRow.pdf_signed_url || '').trim() || null,
+      message: 'Processo anterior à preservação do documento definitivo; nenhum PDF é reconstruído.',
+    };
+  }
+
+  const claim = await claimSignatureCompletion(supabaseAdmin, {
+    companyId: tenantId,
+    contractId,
+    signatureId: String(signatureRow.id),
+    documentId: frozen?.id || null,
+  });
+  if (claim.kind === 'unavailable') {
+    if (options.beforeStore) throw new SaleContractSignatureError(claim.message, 'db_save');
+    return { documentStatus: 'FAILED', pdfSignedUrl: null, message: claim.message };
+  }
+  if (claim.kind === 'busy') {
+    if (options.beforeStore) {
+      throw new SaleContractSignatureError(
+        'A conclusão desta assinatura já está em andamento. Aguarde alguns instantes.',
+        'db_save',
+      );
+    }
+    return { documentStatus: 'IN_PROGRESS', pdfSignedUrl: null };
+  }
+  if (claim.kind === 'completed') {
+    return completeSaleContractSignature(supabaseAdmin, signatureRow, { trigger: 'STATUS_CHECK' });
+  }
+
+  let evidenceRecorded = !options.beforeStore;
+  let artifact: SignedArtifactRow;
+  try {
+    const currentHtml = readStoredContractHtml(contractRow) || '';
+    const currentHtmlSha = sha256Hex(currentHtml);
+    if (frozen && frozen.html_sha256 !== currentHtmlSha) {
+      throw new SaleContractSignatureError(CONTENT_CHANGED_AFTER_SEND_MESSAGE);
+    }
+    const pdf = options.generatePdf
+      ? await options.generatePdf()
+      : await buildDefaultSignedPdf(supabaseAdmin, contractId, signatureRow);
+    if (options.beforeStore) {
+      await options.beforeStore();
+      evidenceRecorded = true;
+    }
+    artifact = await storeFinalSignedPdf(supabaseAdmin, claim, {
+      tenantId,
+      contractId,
+      contractVersion: contractRow.version,
+      signatureId: String(signatureRow.id),
+      pdfBytes: pdf,
+      htmlSha256: frozen?.html_sha256 || currentHtmlSha,
+      contentFrozen: Boolean(frozen),
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    await releaseSignatureCompletionWithError(supabaseAdmin, claim, message);
+    console.error('[SIGNED_DOCUMENT] completion_failed', {
+      contractId: contractId.slice(0, 8),
+      signatureId: String(signatureRow.id).slice(0, 8),
+      evidenceRecorded,
+      message,
+    });
+    if (!evidenceRecorded) throw err;
+    return { documentStatus: 'FAILED', pdfSignedUrl: null, message };
+  }
+
+  const { data: afterProcess } = await supabaseAdmin
+    .from('contract_signatures')
+    .select('*')
+    .eq('id', signatureRow.id)
+    .maybeSingle();
+  const mirrors = await applySignedDocumentMirrors(supabaseAdmin, {
+    contractRow,
+    signatureRow: (afterProcess as ContractSignatureRow) || signatureRow,
+    artifact,
+    firstCompletion: true,
+  });
+  return {
+    documentStatus: 'COMPLETED',
+    pdfSignedUrl: mirrors.pdfSignedUrl,
+    artifactId: artifact.id,
+    pdfSha256: artifact.pdf_sha256,
+    message: mirrors.mirrorError,
+  };
+}
+
+/**
+ * Compatibilidade: rotas que consultam o status pedem a conclusão documental.
+ * Retoma conclusões pendentes; não reconstrói PDF de processo legado.
+ */
+export async function ensureSignedPdfAfterAllPartiesSigned(
+  supabaseAdmin: SupabaseClient,
+  signatureRow: ContractSignatureRow,
+  trigger: 'SIGNING_ACT' | 'STATUS_CHECK' | 'MANUAL_RETRY' = 'STATUS_CHECK',
+): Promise<string | null> {
+  const result = await completeSaleContractSignature(supabaseAdmin, signatureRow, { trigger });
+  return result.documentStatus === 'COMPLETED' ? result.pdfSignedUrl : null;
 }
 
 export async function loadSaleContractHtmlForSign(
@@ -1816,7 +2057,7 @@ export async function loadSaleContractHtmlForSign(
  * LF ESTRELA:
  *   company-assets/contracts/sale-physical/{tenant}/{numero}.pdf
  *   (bytes html2pdf de 10 páginas) → overlay pdf-lib P2/P10 → certificado
- *   anexado → `uploadSignedSaleContractPdf` (sale-signed + pdf_signed_url).
+ *   anexado → PDF definitivo gravado por `completeSaleContractSignature` (signed-final).
  *   Nunca usa Chromium nem HTML para o instrumento-base.
  */
 export async function loadSaleContractPdfForSign(

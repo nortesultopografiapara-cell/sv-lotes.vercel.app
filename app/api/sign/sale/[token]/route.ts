@@ -25,6 +25,11 @@ import {
 } from '@/lib/saleContractSignatureStatus';
 import { isTerminationSaleSignature } from '@/lib/saleContractSignatureDocumentType';
 import {
+  loadSignedArtifactBySignature,
+  readStoredSignedPdf,
+  SUPERSEDED_VERSION_SIGNATURE_MESSAGE,
+} from '@/lib/saleContractSignedDocument';
+import {
   getSaleSignatureByToken,
   isSignatureExpired,
   loadSaleSignPageContext,
@@ -157,6 +162,15 @@ export async function GET(
           documentNumber || contractNumber,
         );
       }
+      const storedArtifact = await loadSignedArtifactBySignature(supabaseAdmin, String(signature.id));
+      if (storedArtifact?.status === 'COMPLETED') {
+        const stored = await readStoredSignedPdf(supabaseAdmin, storedArtifact);
+        return createSaleContractPdfResponse(
+          stored.bytes,
+          download ? 'attachment' : 'inline',
+          contractNumber,
+        );
+      }
       const { pdf: pdfBytes, contractNumber: resolvedNumber } =
         await loadSaleContractPdfForSign(
           supabaseAdmin,
@@ -230,6 +244,16 @@ export async function GET(
         { status: download ? 503 : 502 },
       );
     }
+  }
+
+  if (
+    !isTerminationSaleSignature(signature) &&
+    String(contract.status || '').trim().toLowerCase() === 'superseded'
+  ) {
+    return NextResponse.json(
+      { error: SUPERSEDED_VERSION_SIGNATURE_MESSAGE, superseded: true },
+      { status: 410 },
+    );
   }
 
   const party = await getPartyByPublicToken(supabaseAdmin, token);
@@ -496,6 +520,8 @@ export async function POST(
         result.signature.signature_status === 'CLIENT_SIGNED',
       awaitingOtherBuyers: result.awaitingOtherBuyers ?? false,
       partyRole: result.partyRole || null,
+      documentStatus: result.documentStatus || null,
+      documentMessage: result.documentMessage || null,
     });
   } catch (err) {
     const message =

@@ -16,7 +16,11 @@ import {
 import {
   resolveSaleContractModelFromContext,
 } from '@/lib/contractModel';
-import { readStoredContractHtml } from '@/lib/contractHtmlGlobal';
+import { CONTRACT_HTML_READ_COLUMNS, readStoredContractHtml } from '@/lib/contractHtmlGlobal';
+import {
+  assertContractVersionAcceptsSignature,
+  assertSignatureContentUnchanged,
+} from '@/lib/saleContractSignedDocument';
 import { normalizeSellerFromCompany } from '@/lib/contractSeller';
 import {
   ARAGUAIA_RR_NOT_SIGNATURE_PARTY_MESSAGE,
@@ -1070,13 +1074,14 @@ export async function syncAggregateSignatureStatus(
     return { aggregate, signature: updated, parties: list };
   }
 
+  // Espelho do processo no contrato. `contracts` não tem updated_at; o status contratual
+  // (`assinado`) só muda na conclusão documental — nunca aqui, para não reativar versão
+  // substituída/cancelada nem marcar assinado sem documento definitivo armazenado.
   const contractPatch: Record<string, unknown> = {
     signature_status: aggregate,
-    updated_at: now,
   };
 
-  if (aggregate === 'CLIENT_SIGNED') {
-    contractPatch.status = 'client_signed';
+  if (aggregate === 'CLIENT_SIGNED' || aggregate === 'SIGNED') {
     if (buyer?.signed_at) {
       contractPatch.signed_at = buyer.signed_at;
       contractPatch.signed_by_name = buyer.signer_name;
@@ -1085,35 +1090,20 @@ export async function syncAggregateSignatureStatus(
       contractPatch.signed_at = legalEntityEvidence.signedAt;
       contractPatch.signed_by_name = legalEntityEvidence.signerName;
       contractPatch.signed_by_cpf = legalEntityEvidence.signerDocument;
-    }
-  } else if (aggregate === 'SIGNED') {
-    contractPatch.status = 'assinado';
-    if (buyer?.signed_at) {
-      contractPatch.signed_at = buyer.signed_at;
-      contractPatch.signed_by_name = buyer.signer_name;
-      contractPatch.signed_by_cpf = buyer.signer_cpf;
-    } else if (legalEntityEvidence) {
-      contractPatch.signed_at = legalEntityEvidence.signedAt;
-      contractPatch.signed_by_name = legalEntityEvidence.signerName;
-      contractPatch.signed_by_cpf = legalEntityEvidence.signerDocument;
-    }
-  } else if (aggregate === 'PARTIALLY_SIGNED' || aggregate === 'VIEWED' || aggregate === 'PENDING') {
-    const currentStatus = String(
-      (await supabaseAdmin
-        .from('contracts')
-        .select('status')
-        .eq('id', signature.contract_id)
-        .maybeSingle()).data?.status || '',
-    ).toLowerCase();
-    if (!['assinado', 'signed', 'client_signed', 'cancelado'].includes(currentStatus)) {
-      contractPatch.status = 'ativo';
     }
   }
 
-  await supabaseAdmin
+  const { error: mirrorErr } = await supabaseAdmin
     .from('contracts')
     .update(contractPatch)
     .eq('id', signature.contract_id);
+  if (mirrorErr) {
+    console.error('[SALE_CONTRACT_SIGN] aggregate_mirror_failed', {
+      contractId: String(signature.contract_id || '').slice(0, 8),
+      aggregate,
+      message: mirrorErr.message,
+    });
+  }
 
   return { aggregate, signature: updated, parties: list };
 }
@@ -1382,7 +1372,7 @@ export async function signPartyElectronically(
 
   const { data: contract, error: contractErr } = await supabaseAdmin
     .from('contracts')
-    .select('id, contract_number, status, tenant_id, company_id')
+    .select(['id', 'contract_number', 'status', 'tenant_id', 'company_id', ...CONTRACT_HTML_READ_COLUMNS].join(', '))
     .eq('id', signature.contract_id)
     .single();
 
@@ -1390,13 +1380,24 @@ export async function signPartyElectronically(
     throw new SaleContractSignatureError('Contrato não encontrado.');
   }
 
-  const contractRow = contract as Record<string, unknown>;
+  const contractRow = contract as unknown as Record<string, unknown>;
   const contractStatus = String(contractRow.status || '').toLowerCase();
   await assertOriginalContractAllowsElectronicSignature(
     supabaseAdmin,
     signature,
     contractStatus,
   );
+  const signatureDocType = {
+    signed_document_type:
+      (signature as unknown as { signed_document_type?: string | null }).signed_document_type ?? null,
+  };
+  assertContractVersionAcceptsSignature(contractStatus, signatureDocType);
+  const frozenDocument = isTerminationSaleSignature(signatureDocType)
+    ? null
+    : await assertSignatureContentUnchanged(supabaseAdmin, {
+        signatureId: String(signature.id),
+        currentHtml: readStoredContractHtml(contractRow),
+      });
 
   const signedAt = new Date().toISOString();
   const hashPayload = buildSignatureHashPayload({
@@ -1408,6 +1409,7 @@ export async function signPartyElectronically(
     signedAt,
     ipAddress: input.ipAddress || '',
     party: 'CLIENT',
+    documentSha256: frozenDocument?.html_sha256 || null,
   });
   const signatureHash = await computeSignatureHash(
     `${party.role}|${hashPayload}`,
@@ -1431,6 +1433,9 @@ export async function signPartyElectronically(
       os: ua.os,
       device: ua.device,
       approx_location: formatApproxLocation(geo),
+      ...(frozenDocument
+        ? { document_id: frozenDocument.id, document_sha256: frozenDocument.html_sha256 }
+        : {}),
     },
   });
 
@@ -1566,15 +1571,20 @@ export async function ensureLegalEntityBuyerProcessEvidence(
     .select('*')
     .single();
 
-  await supabaseAdmin
+  const { error: mirrorErr } = await supabaseAdmin
     .from('contracts')
     .update({
       signed_at: evidence.signedAt,
       signed_by_name: evidence.signerName,
       signed_by_cpf: evidence.signerDocument,
-      updated_at: now,
     })
     .eq('id', signature.contract_id);
+  if (mirrorErr) {
+    console.error('[SALE_CONTRACT_SIGN] legal_entity_mirror_failed', {
+      contractId: String(signature.contract_id || '').slice(0, 8),
+      message: mirrorErr.message,
+    });
+  }
 
   return (data as SignatureProcessRow) || { ...signature, ...patch };
 }
@@ -1825,13 +1835,16 @@ export async function reissueExternalPartyLink(
       })
       .eq('id', params.signatureId);
 
-    await supabaseAdmin
+    const { error: tokenMirrorErr } = await supabaseAdmin
       .from('contracts')
-      .update({
-        signature_token: result.token,
-        updated_at: new Date().toISOString(),
-      })
+      .update({ signature_token: result.token })
       .eq('id', params.contractId);
+    if (tokenMirrorErr) {
+      console.error('[SALE_CONTRACT_SIGN] reissue_token_mirror_failed', {
+        contractId: String(params.contractId || '').slice(0, 8),
+        message: tokenMirrorErr.message,
+      });
+    }
   }
 
   const { data: processRow } = await supabaseAdmin

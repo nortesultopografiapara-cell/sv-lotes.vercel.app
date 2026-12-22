@@ -2,8 +2,10 @@
  * Artefato final assinado de contrato de venda — fonte canônica compartilhada.
  *
  * Admin (`/api/contracts/[id]/pdf`) e Portal do Cliente usam a mesma resolução:
- * 1) regeneração ELECTRONIC_SIGNED (mesmo pipeline do e-sign);
- * 2) fallback `contracts.pdf_signed_url` persistido.
+ * 1) versão arquivada da revisão formal;
+ * 2) documento definitivo armazenado na conclusão (SHA-256 conferido);
+ * 3) legado: regeneração ELECTRONIC_SIGNED (mesmo pipeline do e-sign);
+ * 4) fallback `contracts.pdf_signed_url` persistido.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -21,8 +23,13 @@ import {
 } from '@/lib/saleContractSignedParties';
 import { shouldBlockUnsignedFallbackAfterElectronicSign } from '@/lib/saleContractSignatureRenderMode';
 import { loadArchivedSignedContractPdf } from '@/lib/saleContractRevision/archive';
+import {
+  loadLatestCompletedArtifactForContract,
+  readStoredSignedPdf,
+} from '@/lib/saleContractSignedDocument';
 
 export type SignedSaleContractArtifactSource =
+  | 'stored_final_signed'
   | 'regenerated_signed'
   | 'pdf_signed_url'
   | 'archived_signed';
@@ -103,6 +110,20 @@ export async function loadSignedSaleContractArtifact(
       contractNumber,
       contractId: id,
       sha256: archived.sha256,
+    };
+  }
+
+  // Documento definitivo armazenado na conclusão: servido como gravado, sem regenerar.
+  // Hash divergente → falha (não cai para regeneração silenciosa).
+  const finalArtifact = await loadLatestCompletedArtifactForContract(supabaseAdmin, id);
+  if (finalArtifact) {
+    const stored = await readStoredSignedPdf(supabaseAdmin, finalArtifact);
+    return {
+      bytes: stored.bytes,
+      source: 'stored_final_signed',
+      contractNumber,
+      contractId: id,
+      sha256: stored.sha256,
     };
   }
 

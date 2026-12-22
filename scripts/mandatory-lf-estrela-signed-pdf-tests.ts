@@ -334,12 +334,12 @@ function testSourceGuards() {
     'PDF físico em company-assets/contracts/sale-physical',
   );
   assert(
-    signed.includes('uploadSignedSaleContractPdf'),
-    'PDF assinado reutiliza uploadSignedSaleContractPdf',
+    !signed.includes('uploadSignedSaleContractPdf') && !signed.includes('contracts/sale-signed'),
+    'montagem do PDF assinado LF não grava/sobrescreve no Storage',
   );
   assert(
-    signed.includes('pdf_signed_url'),
-    'PDF assinado atualiza contracts.pdf_signed_url',
+    !/from\('contracts'\)\s*\.update/.test(signed),
+    'montagem do PDF assinado LF não altera contracts (gravação só na conclusão)',
   );
   const loadStart = service.indexOf('export async function loadSaleContractPdfForSign');
   const loadEnd = service.indexOf('export async function getLatestSignedSaleSignature');

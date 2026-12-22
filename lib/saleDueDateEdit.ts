@@ -8,7 +8,13 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { addMonthsKeepingEndOfMonth } from '@/lib/recantoBrokerageInstallments';
 import { parseCurrencyBRLNumber } from '@/lib/currencyBrl';
-import { contractReplacementBlocked } from '@/lib/contractVersionSwap';
+import {
+  classifyBulkRegenerateContract,
+  EMPTY_BULK_REGENERATE_SIGNALS,
+  loadBulkRegenerateSignals,
+  type BulkRegenerateContractRow,
+  type BulkRegenerateSignals,
+} from '@/lib/bulkContractRegenerateGuard';
 import {
   isLotScheduleReceipt,
   isPaidFinanceReceipt,
@@ -28,6 +34,14 @@ export const DUE_DATE_EDIT_PAID_BLOCKED_MESSAGE =
 
 export const DUE_DATE_EDIT_SIGNED_BLOCKED_MESSAGE =
   'Não é possível alterar os vencimentos: o contrato desta venda já está assinado.';
+
+export const DUE_DATE_EDIT_PARTIALLY_SIGNED_MESSAGE =
+  'Não é possível alterar os vencimentos: o contrato vigente já tem assinatura de uma das partes. Conclua as assinaturas e use a alteração formal do contrato. Nenhuma data foi alterada.';
+
+export const DUE_DATE_EDIT_SIGNATURE_IN_PROGRESS_MESSAGE =
+  'Não é possível alterar os vencimentos: há uma solicitação de assinatura em andamento para o contrato vigente. Cancele a solicitação antes de alterar as datas. Nenhuma data foi alterada.';
+
+export type DueDateSignaturePending = 'partially_signed' | 'signature_in_progress';
 
 export const DUE_DATE_EDIT_INCONCLUSIVE_BLOCKED_MESSAGE =
   'Não é possível alterar os vencimentos: a situação bancária ou financeira desta venda está inconclusiva. Nenhuma data foi alterada.';
@@ -513,6 +527,7 @@ export type DueDateEligibilitySnapshot = {
     | 'charges'
     | 'paid'
     | 'signed'
+    | 'signature_pending'
     | 'inconclusive'
     | 'cross_confirm'
     | 'not_due_only';
@@ -530,6 +545,7 @@ export function assessDueDateEditEligibility(input: {
   cancelledCharges?: number;
   paidReceipts: number;
   signedContract: boolean;
+  signaturePending?: DueDateSignaturePending | null;
   inconclusive?: boolean;
 }): DueDateEligibilitySnapshot {
   if (!input.classification.isDueDateOnly) {
@@ -565,6 +581,21 @@ export function assessDueDateEditEligibility(input: {
       cancelledCharges: input.cancelledCharges || 0,
       paidReceipts: input.paidReceipts,
       signedContract: true,
+      inconclusive: false,
+    };
+  }
+  if (input.signaturePending) {
+    return {
+      eligible: false,
+      blockedReason:
+        input.signaturePending === 'partially_signed'
+          ? DUE_DATE_EDIT_PARTIALLY_SIGNED_MESSAGE
+          : DUE_DATE_EDIT_SIGNATURE_IN_PROGRESS_MESSAGE,
+      code: 'signature_pending',
+      openCharges: input.openCharges,
+      cancelledCharges: input.cancelledCharges || 0,
+      paidReceipts: input.paidReceipts,
+      signedContract: false,
       inconclusive: false,
     };
   }
@@ -818,6 +849,39 @@ async function probeTableCharges(
   };
 }
 
+/**
+ * Mesma regra da regeneração de contratos. Assinatura concluída em qualquer versão leva à
+ * alteração formal (nova versão); assinatura parcial ou em andamento na versão vigente bloqueia.
+ * Solicitações em versões substituídas não contam: a assinatura nelas já é recusada.
+ */
+export function assessDueDateContractProtection(
+  contracts: BulkRegenerateContractRow[],
+  signals: Map<string, BulkRegenerateSignals>,
+): { signedContract: boolean; signaturePending: DueDateSignaturePending | null } {
+  let signedContract = false;
+  let signaturePending: DueDateSignaturePending | null = null;
+  for (const row of contracts) {
+    const decision = classifyBulkRegenerateContract(
+      row,
+      signals.get(String(row.id || '')) || EMPTY_BULK_REGENERATE_SIGNALS,
+    );
+    if (decision.eligible) continue;
+    if (decision.reason === 'signed') {
+      signedContract = true;
+      continue;
+    }
+    const status = String(row.status || '').trim().toLowerCase();
+    const live =
+      row.is_current !== false && !['superseded', 'cancelado', 'cancelled', 'canceled'].includes(status);
+    if (!live) continue;
+    if (decision.reason === 'partially_signed') signaturePending = 'partially_signed';
+    else if (decision.reason === 'signature_in_progress' && !signaturePending) {
+      signaturePending = 'signature_in_progress';
+    }
+  }
+  return { signedContract, signaturePending };
+}
+
 export async function probeDueDateEditBankAndFinanceState(
   supabase: SupabaseClient,
   input: {
@@ -831,6 +895,7 @@ export async function probeDueDateEditBankAndFinanceState(
   paidReceipts: number;
   preservedPaidInitialIds: string[];
   signedContract: boolean;
+  signaturePending: DueDateSignaturePending | null;
   inconclusive: boolean;
   providersChecked: string[];
 }> {
@@ -913,21 +978,30 @@ export async function probeDueDateEditBankAndFinanceState(
 
   const contracts = await supabase
     .from('contracts')
-    .select('id, status, signature_status, pdf_signed_url, is_current')
+    .select('id, status, signature_status, pdf_signed_url, signed_at, is_current')
     .eq('sale_id', saleId);
   if (contracts.error) {
     inconclusive = true;
   }
-  const signedContract = (contracts.data || []).some((row) =>
-    contractReplacementBlocked(row),
-  );
+  const contractRows = (contracts.data || []) as BulkRegenerateContractRow[];
+  let signals = new Map<string, BulkRegenerateSignals>();
+  try {
+    signals = await loadBulkRegenerateSignals(
+      supabase,
+      contractRows.map((row) => String(row.id || '')),
+    );
+  } catch {
+    inconclusive = true;
+  }
+  const contractProtection = assessDueDateContractProtection(contractRows, signals);
 
   return {
     openCharges,
     cancelledCharges,
     paidReceipts,
     preservedPaidInitialIds,
-    signedContract,
+    signedContract: contractProtection.signedContract,
+    signaturePending: contractProtection.signaturePending,
     inconclusive,
     providersChecked,
   };

@@ -30,6 +30,7 @@ export const PORTAL_CONTRACT_SIGNED_PDF_UNAVAILABLE_MESSAGE =
 export const PORTAL_CONTRACT_DOWNLOAD_PATH = '/api/portal-cliente/contract/download';
 
 export type PortalContractPdfSource =
+  | 'stored_final_signed'
   | 'pdf_signed_url'
   | 'regenerated_signed'
   | 'archived_signed'

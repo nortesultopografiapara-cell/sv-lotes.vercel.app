@@ -177,6 +177,7 @@ export const SaleContractSignatureSection = forwardRef<
   const lote = resolveLote(contract?.blocks || null);
 
   const [electronicallySignedFlag, setElectronicallySignedFlag] = useState(false);
+  const [documentNotice, setDocumentNotice] = useState<string | null>(null);
   const onSignedRef = useRef(onSigned);
   onSignedRef.current = onSigned;
   const syncedSignedParentRef = useRef(false);
@@ -201,6 +202,7 @@ export const SaleContractSignatureSection = forwardRef<
         vendorDefaults?: { name?: string; document?: string; email?: string; companyName?: string };
         electronicallySigned?: boolean;
         pdfSignedUrl?: string | null;
+        documentStatus?: string | null;
       }>(
         await buildSignatureApiUrl(contract.id),
         { credentials: 'include' },
@@ -214,6 +216,11 @@ export const SaleContractSignatureSection = forwardRef<
       setParties(json.parties || []);
       setProgress(json.progress || null);
       setElectronicallySignedFlag(Boolean(json.electronicallySigned));
+      setDocumentNotice(
+        json.documentStatus === 'FAILED' || json.documentStatus === 'IN_PROGRESS'
+          ? 'Todas as assinaturas foram registradas, mas o documento definitivo ainda não foi armazenado. A conclusão será repetida com segurança; o contrato não é considerado concluído até lá.'
+          : null,
+      );
       // Confiar na URL já normalizada pelo servidor (Preview usa VERCEL_URL em runtime).
       setSignUrl(json.latest?.signature_url || null);
       const fallbackEmail = String(loggedInUserEmail || '').trim();
@@ -662,6 +669,12 @@ export const SaleContractSignatureSection = forwardRef<
       {error && (
         <p className="text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2">
           {error}
+        </p>
+      )}
+
+      {documentNotice && (
+        <p className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded-lg px-3 py-2">
+          {documentNotice}
         </p>
       )}
 

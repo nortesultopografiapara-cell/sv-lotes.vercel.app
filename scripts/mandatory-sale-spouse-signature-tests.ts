@@ -538,7 +538,12 @@ function testMigrationAndWiring() {
   );
   assert(service.includes('signPartyElectronically'), 'sign party');
   assert(service.includes('assertVendorCanSignWithParties'), 'vendor gate');
-  assert(service.includes('getSaleContractBucket') || service.includes('saleContractStorage'), 'bucket helper');
+  assert(
+    service.includes('getSaleContractBucket') ||
+      service.includes('saleContractStorage') ||
+      service.includes('SIGNED_DOCUMENTS_BUCKET'),
+    'bucket helper',
+  );
   assert(!service.includes('SALE_CONTRACT_BUCKET'), 'sem SALE_CONTRACT_BUCKET quebrado');
 
   const storage = read('lib/saleContractStorage.ts');

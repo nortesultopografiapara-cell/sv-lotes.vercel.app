@@ -1064,42 +1064,13 @@ export async function buildLfEstrelaSignedSaleContractPdf(input: {
       stamps,
       certificatePdfBytes,
     });
-    try {
-      const { uploadSignedSaleContractPdf } = await import(
-        '@/lib/saleContractSignatureService'
-      );
-      const { data: versionRow } = await input.supabaseAdmin
-        .from('contracts')
-        .select('version')
-        .eq('id', input.contractId)
-        .maybeSingle();
-      const pdfSignedUrl = await uploadSignedSaleContractPdf(
-        input.supabaseAdmin,
-        input.tenantId,
-        input.contractNumber,
-        signed,
-        (versionRow as { version?: unknown } | null)?.version,
-      );
-      const { error: signedUrlErr } = await input.supabaseAdmin
-        .from('contracts')
-        .update({
-          pdf_signed_url: pdfSignedUrl,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', input.contractId);
-      console.info('[LF SIGNED PDF STAGE]', {
-        stage: 'append',
-        requestedContractId: input.contractId,
-        bytes: signed.byteLength,
-        signedStorage: 'company-assets/contracts/sale-signed',
-        pdfSignedUrlOk: !signedUrlErr,
-      });
-    } catch (storeErr) {
-      console.warn('[LF SIGNED PDF STAGE] sale-signed persist failed', {
-        requestedContractId: input.contractId,
-        message: storeErr instanceof Error ? storeErr.message : String(storeErr),
-      });
-    }
+    // Só monta os bytes. A gravação definitiva (sem sobrescrita, com SHA-256) é feita uma
+    // única vez pela conclusão da assinatura; downloads e visualizações não gravam nada.
+    console.info('[LF SIGNED PDF STAGE]', {
+      stage: 'append',
+      requestedContractId: input.contractId,
+      bytes: signed.byteLength,
+    });
     return signed;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

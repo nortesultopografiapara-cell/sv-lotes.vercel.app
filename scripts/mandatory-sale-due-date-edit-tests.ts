@@ -6,8 +6,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  assessDueDateContractProtection,
   assessDueDateEditEligibility,
   classifyDueDateOnlyEdit,
+  DUE_DATE_EDIT_PARTIALLY_SIGNED_MESSAGE,
+  DUE_DATE_EDIT_SIGNATURE_IN_PROGRESS_MESSAGE,
   DUE_DATE_EDIT_CHARGES_BLOCKED_MESSAGE,
   DUE_DATE_EDIT_CROSS_SCHEDULE_CONFIRM_MESSAGE,
   DUE_DATE_EDIT_INCONCLUSIVE_BLOCKED_MESSAGE,
@@ -721,6 +724,58 @@ const root = process.cwd();
   assert.match(service, /preservedPaidInitialIds/);
   assert.match(service, /sale: saleBefore/);
   pass('26 migration + legacy warning + service wiring');
+}
+
+// 27) Regra ampliada de proteção contratual (mesma da regeneração)
+{
+  const empty = { processStatuses: [] as string[], signedParties: 0, inContractRevision: false };
+  const current = { id: 'k2', status: 'ativo', signature_status: null, is_current: true };
+  const old = { id: 'k1', status: 'superseded', signature_status: 'PENDING', is_current: false };
+  const run = (rows: Array<Record<string, unknown>>, sig: Record<string, typeof empty>) =>
+    assessDueDateContractProtection(rows, new Map(Object.entries(sig)));
+
+  assert.deepEqual(run([current], { k2: empty }), { signedContract: false, signaturePending: null });
+  assert.deepEqual(
+    run([current], { k2: { ...empty, processStatuses: ['SIGNED'] } }),
+    { signedContract: true, signaturePending: null },
+    'processo SIGNED com espelho PENDING é assinado (vai para a alteração formal)',
+  );
+  assert.deepEqual(
+    run([current], { k2: { ...empty, processStatuses: ['CLIENT_SIGNED'], signedParties: 1 } }),
+    { signedContract: false, signaturePending: 'partially_signed' },
+  );
+  assert.deepEqual(
+    run([current], { k2: { ...empty, processStatuses: ['VIEWED'] } }),
+    { signedContract: false, signaturePending: 'signature_in_progress' },
+  );
+  assert.deepEqual(
+    run([old, current], { k1: { ...empty, processStatuses: ['CLIENT_SIGNED'], signedParties: 2 }, k2: empty }),
+    { signedContract: false, signaturePending: null },
+    'assinatura parcial em versão substituída não trava a versão vigente',
+  );
+  assert.deepEqual(
+    run([{ ...old, signature_status: 'SIGNED' }, current], { k1: empty, k2: empty }),
+    { signedContract: true, signaturePending: null },
+    'versão assinada da venda continua levando à alteração formal',
+  );
+
+  const classification = classifyDueDateOnlyEdit({
+    saleBefore: { first_installment_due_date: '2027-01-10' },
+    form: { first_installment_due_date: '2027-02-10' },
+  });
+  const base = { classification, openCharges: 0, paidReceipts: 0, signedContract: false };
+  const partial = assessDueDateEditEligibility({ ...base, signaturePending: 'partially_signed' });
+  assert.equal(partial.eligible, false);
+  assert.equal(partial.code, 'signature_pending');
+  assert.equal(partial.blockedReason, DUE_DATE_EDIT_PARTIALLY_SIGNED_MESSAGE);
+  const progress = assessDueDateEditEligibility({ ...base, signaturePending: 'signature_in_progress' });
+  assert.equal(progress.blockedReason, DUE_DATE_EDIT_SIGNATURE_IN_PROGRESS_MESSAGE);
+  const signedWins = assessDueDateEditEligibility({ ...base, signedContract: true, signaturePending: 'partially_signed' });
+  assert.equal(signedWins.code, 'signed', 'contrato assinado continua oferecendo a alteração formal');
+
+  const service = fs.readFileSync(path.join(root, 'lib/saleDueDateEditService.ts'), 'utf8');
+  assert.equal((service.match(/signaturePending: probe2?\.signaturePending/g) || []).length, 2, 'as duas checagens usam a regra');
+  pass('27 regra ampliada: parcial/andamento bloqueiam, assinado leva à alteração formal');
 }
 
 console.log('\nAll mandatory sale due-date edit unit tests passed.');

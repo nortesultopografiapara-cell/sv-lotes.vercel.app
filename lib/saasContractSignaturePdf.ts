@@ -436,8 +436,10 @@ export function buildSignatureHashPayload(input: {
   signedAt: string;
   ipAddress: string;
   party?: 'CLIENT' | 'PROVIDER';
+  /** SHA-256 do conteúdo congelado no envio; vincula a assinatura àquela versão. */
+  documentSha256?: string | null;
 }): string {
-  return [
+  const parts = [
     input.party || 'CLIENT',
     input.contractId,
     input.contractNumber,
@@ -446,7 +448,9 @@ export function buildSignatureHashPayload(input: {
     (input.signerEmail || '').trim().toLowerCase(),
     input.signedAt,
     input.ipAddress,
-  ].join('|');
+  ];
+  if (input.documentSha256) parts.push(`doc:${input.documentSha256}`);
+  return parts.join('|');
 }
 
 export async function computeSignatureHash(payload: string): Promise<string> {

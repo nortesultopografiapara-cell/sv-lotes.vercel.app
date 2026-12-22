@@ -191,6 +191,7 @@ export async function applySaleDueDateEdit(
     cancelledCharges: probe.cancelledCharges,
     paidReceipts: probe.paidReceipts,
     signedContract: probe.signedContract,
+    signaturePending: probe.signaturePending,
     inconclusive: probe.inconclusive,
   });
   if (!eligibility.eligible && eligibility.code === 'signed') {
@@ -205,7 +206,10 @@ export async function applySaleDueDateEdit(
     throw new SaleDueDateEditError(
       eligibility.blockedReason || DUE_DATE_EDIT_INCONCLUSIVE_BLOCKED_MESSAGE,
       String(eligibility.code || 'blocked').toUpperCase(),
-      eligibility.code === 'signed' || eligibility.code === 'charges' || eligibility.code === 'paid'
+      eligibility.code === 'signed'
+        || eligibility.code === 'signature_pending'
+        || eligibility.code === 'charges'
+        || eligibility.code === 'paid'
         ? 409
         : 400,
     );
@@ -272,6 +276,7 @@ export async function applySaleDueDateEdit(
     cancelledCharges: probe2.cancelledCharges,
     paidReceipts: probe2.paidReceipts,
     signedContract: probe2.signedContract,
+    signaturePending: probe2.signaturePending,
     inconclusive: probe2.inconclusive,
   });
   if (!eligibility2.eligible) {
