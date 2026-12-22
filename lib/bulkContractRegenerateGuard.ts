@@ -1,6 +1,7 @@
 /**
- * Elegibilidade da regeneração em massa (`/api/regenerate`).
- * Só regrava HTML de contrato vigente, não assinado e sem processo de assinatura.
+ * Proteção contratual compartilhada: regeneração em massa (`/api/regenerate`),
+ * regeneração individual e primeira gravação do HTML.
+ * Só libera contrato vigente, não assinado e sem processo de assinatura.
  * Vale para qualquer perfil, inclusive SUPER_ADMIN.
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -98,6 +99,62 @@ export function classifyBulkRegenerateContract(
     return { eligible: false, reason: 'cancelled', signed: false };
   }
   return { eligible: true };
+}
+
+export const CONTRACT_PROTECTION_MESSAGES: Record<BulkRegenerateSkipReason, { code: string; message: string }> = {
+  signed: {
+    code: 'SIGNED_CONTRACT_PRESERVED',
+    message:
+      'Contrato assinado não pode ser substituído. O documento original, as assinaturas e o PDF assinado permanecem intactos.',
+  },
+  partially_signed: {
+    code: 'PARTIALLY_SIGNED_CONTRACT_PRESERVED',
+    message:
+      'Este contrato já tem assinatura de uma das partes. Ele não pode ser substituído; conclua as assinaturas e use o procedimento formal de alteração.',
+  },
+  signature_in_progress: {
+    code: 'SIGNATURE_IN_PROGRESS',
+    message:
+      'Há uma solicitação de assinatura em andamento para este contrato. Cancele a solicitação antes de regenerar.',
+  },
+  contract_revision: {
+    code: 'CONTRACT_REVISION_LINKED',
+    message:
+      'Este contrato faz parte de uma alteração formal de vencimentos e não pode ser regenerado isoladamente.',
+  },
+  historical_version: {
+    code: 'HISTORICAL_VERSION_PRESERVED',
+    message: 'Somente a versão vigente do contrato pode ser regenerada. As versões anteriores ficam preservadas.',
+  },
+  cancelled: {
+    code: 'CANCELLED_CONTRACT_PRESERVED',
+    message: 'Contrato cancelado não pode ser regenerado.',
+  },
+};
+
+/**
+ * Proteção de um contrato lida do banco no momento da chamada.
+ * Sem contrato ou sem leitura das assinaturas, a resposta é bloquear.
+ */
+export async function assessContractProtection(
+  admin: SupabaseClient,
+  contractId: string,
+): Promise<BulkRegenerateDecision> {
+  const id = text(contractId);
+  if (!id) return { eligible: false, reason: 'signed', signed: true };
+  const { data, error } = await admin
+    .from('contracts')
+    .select(BULK_REGENERATE_GUARD_COLUMNS.join(', '))
+    .eq('id', id)
+    .maybeSingle();
+  if (error || !data) return { eligible: false, reason: 'signed', signed: true };
+  let signals: BulkRegenerateSignals;
+  try {
+    signals = (await loadBulkRegenerateSignals(admin, [id])).get(id) || EMPTY_BULK_REGENERATE_SIGNALS;
+  } catch {
+    return { eligible: false, reason: 'signed', signed: true };
+  }
+  return classifyBulkRegenerateContract({ id, ...(data as BulkRegenerateContractRow) }, signals);
 }
 
 /** Colunas comparadas no próprio UPDATE: se mudarem durante o lote, nada é gravado. */

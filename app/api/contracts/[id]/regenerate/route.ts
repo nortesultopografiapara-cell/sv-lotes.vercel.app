@@ -120,8 +120,19 @@ export async function POST(
         { status: 409 },
       );
     }
-    const { contractReplacementBlocked } = await import('@/lib/contractVersionSwap');
-    if (contractReplacementBlocked(contract)) {
+    const { assessContractProtection, CONTRACT_PROTECTION_MESSAGES } = await import(
+      '@/lib/bulkContractRegenerateGuard'
+    );
+    const protection = await assessContractProtection(supabase, resolvedContractId);
+    if (!protection.eligible && protection.reason !== 'signed') {
+      const blocked = CONTRACT_PROTECTION_MESSAGES[protection.reason];
+      mark('response', { status: 409, reason: blocked.code });
+      return NextResponse.json(
+        { success: false, error: blocked.message, code: blocked.code },
+        { status: 409 },
+      );
+    }
+    if (!protection.eligible) {
       const pendingRevision = await revisionService.loadPendingRevisionForSourceContract(
         supabase,
         resolvedContractId,

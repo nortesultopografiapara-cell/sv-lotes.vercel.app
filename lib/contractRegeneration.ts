@@ -74,6 +74,10 @@ import {
 } from '@/lib/contractHtmlGlobal';
 import { fetchAllBlocksForProject } from '@/lib/blocksFetchAll';
 import { contractReplacementBlocked } from '@/lib/contractVersionSwap';
+import {
+  assessContractProtection,
+  CONTRACT_PROTECTION_MESSAGES,
+} from '@/lib/bulkContractRegenerateGuard';
 
 export {
   CONTRACT_HTML_READ_COLUMNS,
@@ -631,6 +635,11 @@ export async function persistGeneratedContractHtml(
       logContractHtmlGlobal('global-html', 'persist_blocked_signed', { contractId });
       return false;
     }
+  }
+  const protection = await assessContractProtection(supabase, contractId);
+  if (!protection.eligible) {
+    logContractHtmlGlobal('global-html', 'persist_blocked_protected', { contractId, reason: protection.reason });
+    return false;
   }
   const fields = buildRegeneratedContractHtmlFields(html, sourceContract);
   try {
@@ -1256,6 +1265,10 @@ export async function regenerateSaleContract(
 
   if (contractReplacementBlocked(contract)) {
     throw new Error('Contrato assinado não pode ser substituído. A versão vigente permanece.');
+  }
+  const protection = await assessContractProtection(supabase, String(contract.id || ''));
+  if (!protection.eligible) {
+    throw new Error(CONTRACT_PROTECTION_MESSAGES[protection.reason].message);
   }
 
   const htmlFields = buildRegeneratedContractHtmlFields(html, contract);
