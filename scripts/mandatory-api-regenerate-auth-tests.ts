@@ -13,6 +13,7 @@ import {
   executeBulkRegenerate,
   type BulkRegenerateHandlerDeps,
 } from '../lib/bulkContractRegenerateHandler';
+import type { BulkContractRegenerateSummary } from '../lib/bulkContractHtmlRefresh';
 import type { SupabaseClient, User } from '@supabase/supabase-js';
 
 const root = path.join(__dirname, '..');
@@ -37,7 +38,7 @@ function makeDeps(opts: {
   userId?: string | null;
   configError?: string | null;
   roleOk?: boolean;
-  refresh?: () => Promise<{ updatedCount: number }>;
+  refresh?: () => Promise<BulkContractRegenerateSummary>;
 }): { deps: BulkRegenerateHandlerDeps; refreshCalls: number } {
   let refreshCalls = 0;
   const admin = fakeAdmin();
@@ -52,7 +53,24 @@ function makeDeps(opts: {
     refreshAllContractGeneratedHtml: async () => {
       refreshCalls += 1;
       if (opts.refresh) return opts.refresh();
-      return { updatedCount: 2 };
+      return {
+        analyzedCount: 5,
+        regeneratedCount: 2,
+        skippedSignedCount: 3,
+        skippedProtectedCount: 0,
+        errorCount: 0,
+        concurrentSignatureCount: 0,
+        skippedByReason: {
+          signed: 3,
+          partially_signed: 0,
+          signature_in_progress: 0,
+          contract_revision: 0,
+          historical_version: 0,
+          cancelled: 0,
+        },
+        errors: [],
+        updatedCount: 2,
+      };
     },
   };
   return {
@@ -118,6 +136,10 @@ async function testSuperAdminAllowed() {
   assert(postRes.status === 200, 'SUPER_ADMIN POST 200');
   assert(postRes.body.success === true, 'POST success');
   assert(postRes.body.updatedCount === 2, 'POST updatedCount');
+  assert(postRes.body.analyzedCount === 5, 'POST analyzedCount');
+  assert(postRes.body.regeneratedCount === 2, 'POST regeneratedCount');
+  assert(postRes.body.skippedSignedCount === 3, 'POST skippedSignedCount');
+  assert(postRes.body.errorCount === 0, 'POST errorCount');
   assert(postBox.refreshCalls === 1, 'POST SUPER_ADMIN chama refresh uma vez');
   assert(isBulkRegenerateRoleAllowed('SUPER_ADMIN'), 'role SUPER_ADMIN');
   console.log('OK testSuperAdminAllowed');
@@ -170,8 +192,10 @@ function testRouteDoesNotLeakSecrets() {
 function testRefreshSourcePreservesLegacyLogic() {
   const src = read('lib/bulkContractHtmlRefresh.ts');
   assert(src.includes('generateContractHTML'), 'ainda gera HTML pelo dispatcher existente');
-  assert(src.includes('generated_html: newHtml'), 'ainda grava generated_html');
-  assert(src.includes('ensureValidContractNumber'), 'ainda corrige número inválido');
+  assert(src.includes('generated_html: built.html'), 'ainda grava generated_html');
+  assert(src.includes('getNextContractNumber'), 'ainda corrige número inválido');
+  assert(!src.includes('ensureValidContractNumber'), 'número não é gravado fora da gravação condicionada');
+  assert(src.includes('classifyBulkRegenerateContract'), 'aplica a trava de contratos assinados');
   assert(src.includes('finance_receipts'), 'ainda lê parcelas');
   assert(src.includes("from('companies')"), 'ainda lê tenant');
   assert(src.includes('project_name_snapshot'), 'ainda preenche snapshot');

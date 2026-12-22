@@ -33,6 +33,7 @@
     "test:lf-estrela-production-sql": "tsx scripts/mandatory-lf-estrela-production-publish-sql-tests.ts",
     "test:sale-charges-quantity": "tsx scripts/mandatory-sale-charges-generate-quantity-tests.ts",
     "test:sale-address-number-c6": "tsx scripts/mandatory-sale-address-number-c6-tests.ts",
+    "test:bulk-regenerate-signed-protection": "tsx scripts/mandatory-bulk-regenerate-signed-protection-tests.ts",
     "test:contract-identity": "tsx scripts/mandatory-contract-identity-tests.ts",
     "test:buyer-pj": "tsx scripts/mandatory-buyer-legal-entity-tests.ts",
     "test:contract-receipts-display": "tsx scripts/mandatory-contract-receipts-display-tests.ts",

@@ -3,6 +3,7 @@ import {
   bulkRegenerateUnauthorizedJson,
   bulkRegenerateUnavailableJson,
 } from '@/lib/bulkContractRegenerateAuth';
+import type { BulkContractRegenerateSummary } from '@/lib/bulkContractHtmlRefresh';
 import type { SupabaseClient, User } from '@supabase/supabase-js';
 
 export type BulkRegenerateAuthUserResult = {
@@ -24,7 +25,7 @@ export type BulkRegenerateHandlerDeps = {
   ) => Promise<{ ok: boolean; error?: string }>;
   refreshAllContractGeneratedHtml: (
     supabaseAdmin: SupabaseClient,
-  ) => Promise<{ updatedCount: number }>;
+  ) => Promise<BulkContractRegenerateSummary>;
 };
 
 export type BulkRegenerateHttpResult = {
@@ -73,7 +74,21 @@ export async function executeBulkRegenerate(
 
   try {
     const result = await deps.refreshAllContractGeneratedHtml(supabaseAdmin);
-    return { status: 200, body: { success: true, updatedCount: result.updatedCount } };
+    return {
+      status: 200,
+      body: {
+        success: result.errorCount === 0,
+        analyzedCount: result.analyzedCount,
+        regeneratedCount: result.regeneratedCount,
+        skippedSignedCount: result.skippedSignedCount,
+        skippedProtectedCount: result.skippedProtectedCount,
+        errorCount: result.errorCount,
+        concurrentSignatureCount: result.concurrentSignatureCount,
+        skippedByReason: result.skippedByReason,
+        errors: result.errors,
+        updatedCount: result.updatedCount,
+      },
+    };
   } catch (err) {
     console.error('[api/regenerate] POST failed');
     void err;
