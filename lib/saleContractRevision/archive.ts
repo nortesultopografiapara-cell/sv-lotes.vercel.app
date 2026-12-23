@@ -1,9 +1,8 @@
 /**
  * Cópia imutável do PDF assinado do contrato de origem de uma alteração.
  *
- * O PDF assinado padrão é remontado e regravado no mesmo caminho a cada
- * visualização. Antes de gerar a nova versão, os bytes do PDF assinado do
- * contrato de origem são gravados num caminho nomeado pelo próprio SHA-256,
+ * Antes de gerar a nova versão, os bytes do PDF assinado do contrato de origem
+ * são gravados no bucket privado, num caminho nomeado pelo próprio SHA-256,
  * sem sobrescrita, e o hash fica registrado na alteração. Depois da
  * substituição, o contrato anterior é sempre entregue a partir dessa cópia,
  * com conferência do hash.
@@ -15,6 +14,7 @@ import {
   buildSignedSaleContractStoragePath,
   getSaleContractBucket,
 } from '@/lib/saleContractStorage';
+import { SALE_DOCUMENTS_STORAGE_BUCKET } from '@/lib/saleDocuments';
 import { downloadContractStorageObject } from '@/lib/storage/contractStorageRead';
 
 export type ArchivedSignedPdf = {
@@ -46,8 +46,16 @@ function isPdf(bytes: Uint8Array | null | undefined): bytes is Uint8Array {
   return Boolean(bytes && bytes.byteLength > 100 && Buffer.from(bytes.subarray(0, 5)).toString('latin1') === '%PDF-');
 }
 
+/** Bucket privado; o prefixo signed-final é imutável no Storage (gatilho e policies). */
+export const ARCHIVED_SIGNED_PDF_BUCKET = SALE_DOCUMENTS_STORAGE_BUCKET;
+
 export function buildArchivedSignedPdfPath(tenantId: string, contractId: string, sha256: string): string {
-  return `contracts/sale-signed-archive/${tenantId}/${contractId}/${sha256}.pdf`;
+  return `${tenantId}/contracts/signed-final/${contractId}/archive/${sha256}.pdf`;
+}
+
+/** Cópias anteriores (`contracts/sale-signed-archive/...`) ficaram no bucket legado. */
+export function archivedSignedPdfBucket(path: string): string {
+  return path.startsWith('contracts/') ? getSaleContractBucket() : ARCHIVED_SIGNED_PDF_BUCKET;
 }
 
 function downloadBytes(admin: SupabaseClient, bucket: string, path: string): Promise<Uint8Array | null> {
@@ -64,14 +72,21 @@ export async function archiveSignedContractPdf(
   if (!contractId || !tenantId) {
     throw new SignedPdfArchiveError('Contrato sem identificação de empresa.', 'ARCHIVE_INVALID');
   }
-  const bucket = getSaleContractBucket();
+  const bucket = ARCHIVED_SIGNED_PDF_BUCKET;
 
+  // Ordem: documento definitivo imutável → arquivo legado → fluxo padrão.
   let origin: ArchivedSignedPdf['origin'] = 'stored_signed_pdf';
-  let bytes = await downloadBytes(
-    admin,
-    bucket,
-    buildSignedSaleContractStoragePath(tenantId, str(contract.contract_number), contract.version),
+  const { loadLatestCompletedArtifactForContract, readStoredSignedPdf } = await import(
+    '@/lib/saleContractSignedDocument'
   );
+  const finalArtifact = await loadLatestCompletedArtifactForContract(admin, contractId);
+  let bytes: Uint8Array | null = finalArtifact
+    ? (await readStoredSignedPdf(admin, finalArtifact)).bytes
+    : await downloadBytes(
+        admin,
+        getSaleContractBucket(),
+        buildSignedSaleContractStoragePath(tenantId, str(contract.contract_number), contract.version),
+      );
   if (!isPdf(bytes)) {
     origin = 'rendered_signed_pdf';
     const { loadSignedSaleContractArtifact } = await import('@/lib/saleContractSignedArtifact');
@@ -136,7 +151,7 @@ export async function loadArchivedSignedContractPdf(
   const expected = str(row.source_signed_pdf_sha256).toLowerCase();
   if (!path || !expected) return null;
 
-  const bytes = await downloadBytes(admin, getSaleContractBucket(), path);
+  const bytes = await downloadBytes(admin, archivedSignedPdfBucket(path), path);
   if (!bytes) {
     throw new SignedPdfArchiveError('O PDF assinado arquivado deste contrato não foi encontrado.', 'ARCHIVE_MISSING');
   }

@@ -28,6 +28,8 @@ import { buildSignedSaleContractStoragePath } from '../lib/saleContractStorage';
 import { deriveFrozenRevisionHtml, FROZEN_REVISION_FAILURE_MESSAGES } from '../lib/saleContractRevision/frozen';
 import {
   archiveSignedContractPdf,
+  ARCHIVED_SIGNED_PDF_BUCKET,
+  archivedSignedPdfBucket,
   buildArchivedSignedPdfPath,
   loadArchivedSignedContractPdf,
   sha256Bytes,
@@ -427,57 +429,71 @@ const archiveTestsDone = (async () => {
   const files = new Map<string, Uint8Array>();
   const uploads: Array<{ path: string; upsert: unknown }> = [];
   let revisionRow: Record<string, unknown> | null = null;
+  const LEGACY = 'company-assets';
   const fakeAdmin = {
     storage: {
-      from: () => ({
+      from: (bucket: string) => ({
         download: async (p: string) => {
-          const b = files.get(p);
+          const b = files.get(`${bucket}/${p}`);
           return b ? { data: new Blob([Buffer.from(b)]), error: null } : { data: null, error: { message: 'not found' } };
         },
         upload: async (p: string, body: Buffer, opts: { upsert?: boolean }) => {
-          uploads.push({ path: p, upsert: opts.upsert });
-          if (files.has(p) && !opts.upsert) return { error: { message: 'The resource already exists' } };
-          files.set(p, new Uint8Array(body));
+          uploads.push({ path: `${bucket}/${p}`, upsert: opts.upsert });
+          if (files.has(`${bucket}/${p}`) && !opts.upsert) return { error: { message: 'The resource already exists' } };
+          files.set(`${bucket}/${p}`, new Uint8Array(body));
           return { error: null };
         },
       }),
     },
-    from: () => {
+    from: (table: string) => {
       const q = {
         select: () => q,
         eq: () => q,
+        in: () => q,
         not: () => q,
         order: () => q,
         limit: () => q,
-        maybeSingle: async () => ({ data: revisionRow, error: null }),
+        maybeSingle: async () => ({ data: table === 'sale_contract_revisions' ? revisionRow : null, error: null }),
       };
       return q;
     },
   } as unknown as Parameters<typeof archiveSignedContractPdf>[0];
 
   const contract = { id: contractId, tenant_id: tenant, contract_number: '000000030/2026', version: 1, status: 'assinado' };
-  files.set(buildSignedSaleContractStoragePath(tenant, '000000030/2026', 1), pdf);
+  const legacySigned = `${LEGACY}/${buildSignedSaleContractStoragePath(tenant, '000000030/2026', 1)}`;
+  files.set(legacySigned, pdf);
 
   const archived = await archiveSignedContractPdf(fakeAdmin, contract);
   assert.equal(archived.sha256, sha256Bytes(pdf));
   assert.equal(archived.path, buildArchivedSignedPdfPath(tenant, contractId, archived.sha256));
   assert.equal(archived.origin, 'stored_signed_pdf');
   assert.equal(uploads[0].upsert, false, 'arquivo preservado nunca é sobrescrito');
+  assert.equal(uploads[0].path, `${ARCHIVED_SIGNED_PDF_BUCKET}/${archived.path}`, 'cópia no bucket privado');
+  assert.ok(archived.path.startsWith(`${tenant}/contracts/signed-final/`), 'prefixo imutável da empresa');
+  assert.equal(archivedSignedPdfBucket('contracts/sale-signed-archive/t/c/x.pdf'), LEGACY, 'cópia antiga lida do bucket legado');
+  assert.equal(archivedSignedPdfBucket(archived.path), ARCHIVED_SIGNED_PDF_BUCKET);
   const again = await archiveSignedContractPdf(fakeAdmin, contract);
   assert.equal(again.sha256, archived.sha256, 'repetição idempotente');
 
   assert.equal(await loadArchivedSignedContractPdf(fakeAdmin, contract), null, 'contrato vigente segue o fluxo padrão');
   revisionRow = { source_signed_pdf_path: archived.path, source_signed_pdf_sha256: archived.sha256 };
-  files.set(buildSignedSaleContractStoragePath(tenant, '000000030/2026', 1), new Uint8Array(Buffer.from('%PDF-1.7 remontado')));
+  files.set(legacySigned, new Uint8Array(Buffer.from('%PDF-1.7 remontado')));
   const served = await loadArchivedSignedContractPdf(fakeAdmin, { ...contract, status: 'superseded' });
   assert.ok(served && Buffer.from(served.bytes).equals(Buffer.from(pdf)), 'substituído entrega os bytes arquivados');
 
-  files.set(archived.path, new Uint8Array(Buffer.from(`%PDF-1.7\n${'alterado '.repeat(40)}`, 'latin1')));
+  const legacyArchive = `contracts/sale-signed-archive/${tenant}/${contractId}/${archived.sha256}.pdf`;
+  files.set(`${LEGACY}/${legacyArchive}`, pdf);
+  revisionRow = { source_signed_pdf_path: legacyArchive, source_signed_pdf_sha256: archived.sha256 };
+  const servedLegacy = await loadArchivedSignedContractPdf(fakeAdmin, { ...contract, status: 'superseded' });
+  assert.ok(servedLegacy && Buffer.from(servedLegacy.bytes).equals(Buffer.from(pdf)), 'cópia antiga continua entregue');
+  revisionRow = { source_signed_pdf_path: archived.path, source_signed_pdf_sha256: archived.sha256 };
+
+  files.set(`${ARCHIVED_SIGNED_PDF_BUCKET}/${archived.path}`, new Uint8Array(Buffer.from(`%PDF-1.7\n${'alterado '.repeat(40)}`, 'latin1')));
   await assert.rejects(
     () => loadArchivedSignedContractPdf(fakeAdmin, { ...contract, status: 'superseded' }),
     (err: unknown) => err instanceof SignedPdfArchiveError && err.code === 'ARCHIVE_HASH_MISMATCH',
   );
-  files.set(buildSignedSaleContractStoragePath(tenant, '000000030/2026', 1), pdf);
+  files.set(legacySigned, pdf);
   await assert.rejects(
     () => archiveSignedContractPdf(fakeAdmin, contract),
     (err: unknown) => err instanceof SignedPdfArchiveError && err.code === 'ARCHIVE_UPLOAD_FAILED',
