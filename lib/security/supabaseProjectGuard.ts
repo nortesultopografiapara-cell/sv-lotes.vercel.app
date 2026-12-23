@@ -43,13 +43,18 @@ type CacheEntry = {
   status: ProbeStatus;
 };
 
-let probeCache: CacheEntry | null = null;
+// A validação roda no instrumentation.ts e é consultada pelas rotas; o Next pode empacotar
+// este módulo mais de uma vez no mesmo processo, então o resultado fica no escopo do processo.
+const PROBE_CACHE_KEY = Symbol.for('svlotes.supabaseProjectGuard.probeCache');
+type ProbeCacheStore = { entry: CacheEntry | null };
+const probeCacheStore: ProbeCacheStore = ((globalThis as Record<symbol, unknown>)[PROBE_CACHE_KEY] as ProbeCacheStore | undefined)
+  ?? ((globalThis as Record<symbol, unknown>)[PROBE_CACHE_KEY] = { entry: null } as ProbeCacheStore);
 
 const SENSITIVE_MARKER = /SENSITIVE|REDACTED/i;
 const OFFICIAL_REFS = [DEVELOP_PROJECT_REF, PRODUCTION_PROJECT_REF, RETIRED_DEVELOP_PROJECT_REF];
 
 export function resetSupabaseProjectGuardForTests(): void {
-  probeCache = null;
+  probeCacheStore.entry = null;
 }
 
 export function inspectSupabaseKey(raw: string, expectedRole: SupabaseKeyRole): SupabaseKeyInspection {
@@ -232,8 +237,8 @@ export async function validateSupabaseProject(
   const structural = assessSupabaseProject(env);
   if (!structural.ok || !structural.publicRef) return structural;
   const id = fingerprint(env);
-  if (probeCache?.fingerprint === id) {
-    const cached = probeCache.status;
+  if (probeCacheStore.entry?.fingerprint === id) {
+    const cached = probeCacheStore.entry.status;
     return {
       ...structural,
       ok: cached === 'accepted',
@@ -247,7 +252,7 @@ export async function validateSupabaseProject(
   const url = `https://${structural.publicRef}.supabase.co`;
   const anonStatus = await probe(url, String(env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''));
   if (anonStatus !== 'accepted') {
-    probeCache = { fingerprint: id, status: anonStatus };
+    probeCacheStore.entry = { fingerprint: id, status: anonStatus };
     return {
       ...structural,
       ok: false,
@@ -256,7 +261,7 @@ export async function validateSupabaseProject(
     };
   }
   const serviceStatus = await probe(url, String(env.SUPABASE_SERVICE_ROLE_KEY || ''));
-  probeCache = { fingerprint: id, status: serviceStatus };
+  probeCacheStore.entry = { fingerprint: id, status: serviceStatus };
   return {
     ...structural,
     ok: serviceStatus === 'accepted',
@@ -275,11 +280,11 @@ export function serviceClientGate(env: NodeJS.ProcessEnv = process.env): { ok: t
   const assessment = assessSupabaseProject(env, { requireAnon: false });
   if (!assessment.ok) return { ok: false, error: assessment.message };
   if (assessment.serviceRole?.format !== 'legacy-jwt' && !assessment.serviceRole?.ref) {
-    if (probeCache?.status !== 'accepted' || probeCache.fingerprint !== fingerprint(env)) {
+    if (probeCacheStore.entry?.status !== 'accepted' || probeCacheStore.entry.fingerprint !== fingerprint(env)) {
       return { ok: false, error: 'Service role nova ainda sem confirmação do projeto.' };
     }
   }
-  if (probeCache?.fingerprint === fingerprint(env) && probeCache.status !== 'accepted') {
+  if (probeCacheStore.entry?.fingerprint === fingerprint(env) && probeCacheStore.entry.status !== 'accepted') {
     return { ok: false, error: 'A chave não foi aceita pelo projeto esperado.' };
   }
   return { ok: true };
@@ -292,11 +297,11 @@ export function publicClientGate(env: NodeJS.ProcessEnv = process.env): { ok: tr
   const assessment = assessSupabaseProject(env, { requireServiceRole: false });
   if (!assessment.ok) return { ok: false, error: assessment.message };
   if (assessment.anon?.format !== 'legacy-jwt' && !assessment.anon?.ref) {
-    if (probeCache?.status !== 'accepted' || probeCache.fingerprint !== fingerprint(env)) {
+    if (probeCacheStore.entry?.status !== 'accepted' || probeCacheStore.entry.fingerprint !== fingerprint(env)) {
       return { ok: false, error: 'Anon key nova ainda sem confirmação do projeto.' };
     }
   }
-  if (probeCache?.fingerprint === fingerprint(env) && probeCache.status !== 'accepted') {
+  if (probeCacheStore.entry?.fingerprint === fingerprint(env) && probeCacheStore.entry.status !== 'accepted') {
     return { ok: false, error: 'A chave não foi aceita pelo projeto esperado.' };
   }
   return { ok: true };

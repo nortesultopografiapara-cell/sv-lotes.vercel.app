@@ -18,6 +18,7 @@ import {
   assessSupabaseProject,
   resetSupabaseProjectGuardForTests,
   probeSupabaseKeyAcceptance,
+  publicClientGate,
   serviceClientGate,
   validateSupabaseProject,
   supabaseReadProbePath,
@@ -334,6 +335,22 @@ async function main(): Promise<void> {
     },
   );
   assert('leitura não se repete no processo', again.ok && newKeyProbes === 2);
+  const modernEnv = configured('preview', DEVELOP_PROJECT_REF, {
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_develop_public',
+    SUPABASE_SERVICE_ROLE_KEY: 'sb_secret_develop_server',
+  });
+  const sharedStore = (globalThis as Record<symbol, { entry: { status: string } | null } | undefined>)[
+    Symbol.for('svlotes.supabaseProjectGuard.probeCache')
+  ];
+  assert(
+    'confirmação do instrumentation vale para as rotas do mesmo processo',
+    sharedStore?.entry?.status === 'accepted' && publicClientGate(modernEnv).ok && serviceClientGate(modernEnv).ok,
+  );
+  resetSupabaseProjectGuardForTests();
+  assert(
+    'chave nova sem confirmação continua bloqueada nas rotas',
+    !publicClientGate(modernEnv).ok && !serviceClientGate(modernEnv).ok && sharedStore?.entry === null,
+  );
 
   resetSupabaseProjectGuardForTests();
   const modernRejected = await validateSupabaseProject(

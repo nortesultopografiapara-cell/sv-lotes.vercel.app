@@ -40,14 +40,14 @@ export async function GET(req: NextRequest) {
 
   const { data: caller, error: callerError } = await supabaseAdmin
     .from('users')
-    .select('role, status, tenant_id, company_id')
+    .select('role, status, tenant_id')
     .eq('id', user.id)
     .maybeSingle();
   if (callerError) return new NextResponse('Não foi possível confirmar a autorização.', { status: 503 });
   if (!caller || !privilegedProfileStatusDecision(caller.status).allow) {
     return new NextResponse('Permissão negada.', { status: 403 });
   }
-  const tenantId = String(caller.tenant_id || caller.company_id || '');
+  const tenantId = String(caller.tenant_id || '');
   const sameTenant = tenantId.length > 0 && (path === tenantId || path.startsWith(`${tenantId}/`));
   if (!isServerPlatformAdminRole(caller.role) && !sameTenant) {
     return new NextResponse('Permissão negada.', { status: 403 });

@@ -83,5 +83,10 @@ assert(route.includes("role: brokerUserRole") && !/role:\s*role\b/.test(route), 
 assert(route.includes("from('companies')"), 'empresa pedida precisa existir');
 assert(route.includes('accountCreatedNow: !isExisting'), 'conta existente passa pela regra de mesma empresa');
 
+const usersSelectsCompanyId = /from\('users'\)\s*\.select\('[^']*\bcompany_id\b/;
+const assetsRoute = readFileSync(resolve(root, 'app/api/assets/route.ts'), 'utf8');
+assert(!usersSelectsCompanyId.test(route), 'perfil do chamador não lê users.company_id (coluna inexistente)');
+assert(!usersSelectsCompanyId.test(assetsRoute), '/api/assets não lê users.company_id (coluna inexistente)');
+
 console.log(`users/create guard: ${passed} ok, ${failed} falha(s)`);
 if (failed > 0) process.exit(1);
