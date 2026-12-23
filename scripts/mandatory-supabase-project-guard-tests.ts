@@ -194,6 +194,91 @@ async function assertOpaqueKeysAreNotSentAsBearer(): Promise<void> {
   }
 }
 
+async function assertTransientProbeFailureKeepsInstanceUp(): Promise<void> {
+  const productionEnv = configured('production', PRODUCTION_PROJECT_REF, {
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_fixture_public',
+    SUPABASE_SERVICE_ROLE_KEY: 'sb_secret_fixture_server',
+  });
+  const noDelay = { retryDelayMs: 0 };
+
+  const original = globalThis.fetch;
+  const statuses: ProbeStatusForTest[] = [];
+  for (const status of [429, 500, 503]) {
+    globalThis.fetch = (async () => new Response(null, { status })) as typeof fetch;
+    statuses.push(await probeSupabaseKeyAcceptance(host(PRODUCTION_PROJECT_REF), 'sb_publishable_fixture_public'));
+  }
+  globalThis.fetch = (async () => {
+    throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+  }) as typeof fetch;
+  statuses.push(await probeSupabaseKeyAcceptance(host(PRODUCTION_PROJECT_REF), 'sb_publishable_fixture_public'));
+  globalThis.fetch = original;
+  assert('429, 5xx e tempo-limite contam como indisponível, não como recusa', statuses.every((s) => s === 'unreachable'));
+
+  resetSupabaseProjectGuardForTests();
+  let calls = 0;
+  const recovered = await validateSupabaseProject(
+    productionEnv,
+    async () => {
+      calls += 1;
+      return calls <= 2 ? 'unreachable' : 'accepted';
+    },
+    noDelay,
+  );
+  assert('falha momentânea da sonda é refeita', recovered.ok && calls === 4);
+
+  const savedError = console.error;
+  console.error = () => undefined;
+  try {
+    resetSupabaseProjectGuardForTests();
+    let available = false;
+    let backgroundCalls = 0;
+    const probe = async (): Promise<ProbeStatusForTest> => {
+      backgroundCalls += 1;
+      return available ? 'accepted' : 'unreachable';
+    };
+    let survived = false;
+    try {
+      await warmSupabaseProjectGuard(productionEnv, probe, { ...noDelay, backgroundDelaysMs: [20] });
+      survived = true;
+    } catch {
+      survived = false;
+    }
+    assert('Supabase indisponível na partida não derruba a instância', survived);
+    assert(
+      'rotas seguem bloqueadas enquanto o projeto não confirma',
+      !publicClientGate(productionEnv).ok && !serviceClientGate(productionEnv).ok,
+    );
+    const cachedUnreachable = await validateSupabaseProject(productionEnv, async () => 'accepted', noDelay);
+    assert('indisponibilidade não fica como resultado final', cachedUnreachable.ok);
+    resetSupabaseProjectGuardForTests();
+
+    await warmSupabaseProjectGuard(productionEnv, probe, { ...noDelay, backgroundDelaysMs: [20] });
+    const before = backgroundCalls;
+    available = true;
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    assert(
+      'nova tentativa em segundo plano libera as rotas quando o projeto confirma',
+      backgroundCalls > before && publicClientGate(productionEnv).ok && serviceClientGate(productionEnv).ok,
+    );
+
+    resetSupabaseProjectGuardForTests();
+    let rejectedBlocked = false;
+    try {
+      await warmSupabaseProjectGuard(productionEnv, async () => 'rejected', noDelay);
+    } catch (error) {
+      rejectedBlocked = error instanceof Error && error.message.includes('não foi aceita');
+    }
+    assert('chave recusada continua impedindo a partida', rejectedBlocked);
+    assert('chave recusada bloqueia as rotas', !publicClientGate(productionEnv).ok && !serviceClientGate(productionEnv).ok);
+  } finally {
+    console.error = savedError;
+    globalThis.fetch = original;
+    resetSupabaseProjectGuardForTests();
+  }
+}
+
+type ProbeStatusForTest = 'accepted' | 'rejected' | 'unreachable';
+
 async function main(): Promise<void> {
   await assertNextConfigLoadsCentralGuard();
   assert('leitura anon', supabaseReadProbePath(jwt('anon', DEVELOP_PROJECT_REF)) === '/auth/v1/health');
@@ -382,6 +467,8 @@ async function main(): Promise<void> {
   const logged = logs.join('\n');
   assert('preview incorreto não sobe', deploymentBlocked);
   assert('log sem credencial', logged.length > 0 && !logged.includes(SENTINEL) && !logged.includes('eyJ'));
+
+  await assertTransientProbeFailureKeepsInstanceUp();
 
   const child = spawnSync(
     process.execPath,

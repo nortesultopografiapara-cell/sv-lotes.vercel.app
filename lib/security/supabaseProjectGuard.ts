@@ -46,15 +46,26 @@ type CacheEntry = {
 // A validação roda no instrumentation.ts e é consultada pelas rotas; o Next pode empacotar
 // este módulo mais de uma vez no mesmo processo, então o resultado fica no escopo do processo.
 const PROBE_CACHE_KEY = Symbol.for('svlotes.supabaseProjectGuard.probeCache');
-type ProbeCacheStore = { entry: CacheEntry | null };
+type ProbeCacheStore = { entry: CacheEntry | null; retryTimer: ReturnType<typeof setTimeout> | null };
 const probeCacheStore: ProbeCacheStore = ((globalThis as Record<symbol, unknown>)[PROBE_CACHE_KEY] as ProbeCacheStore | undefined)
-  ?? ((globalThis as Record<symbol, unknown>)[PROBE_CACHE_KEY] = { entry: null } as ProbeCacheStore);
+  ?? ((globalThis as Record<symbol, unknown>)[PROBE_CACHE_KEY] = { entry: null, retryTimer: null } as ProbeCacheStore);
 
 const SENSITIVE_MARKER = /SENSITIVE|REDACTED/i;
 const OFFICIAL_REFS = [DEVELOP_PROJECT_REF, PRODUCTION_PROJECT_REF, RETIRED_DEVELOP_PROJECT_REF];
 
+// Falha de rede ou 429/5xx do Supabase não prova chave errada: mantém as rotas bloqueadas,
+// é refeita na próxima validação e não derruba a instância.
+const PROBE_TIMEOUT_MS = 4000;
+const PROBE_ATTEMPTS = 3;
+const PROBE_RETRY_DELAY_MS = 400;
+const BACKGROUND_RETRY_MS = [5000, 15000, 30000, 60000];
+
+export type ProbeRetryOptions = { attempts?: number; retryDelayMs?: number };
+
 export function resetSupabaseProjectGuardForTests(): void {
   probeCacheStore.entry = null;
+  if (probeCacheStore.retryTimer) clearTimeout(probeCacheStore.retryTimer);
+  probeCacheStore.retryTimer = null;
 }
 
 export function inspectSupabaseKey(raw: string, expectedRole: SupabaseKeyRole): SupabaseKeyInspection {
@@ -200,6 +211,7 @@ export async function probeSupabaseKeyAcceptance(url: string, key: string): Prom
       method: 'GET',
       redirect: 'manual',
       headers,
+      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });
     await response.body?.cancel().catch(() => undefined);
     if (response.status >= 200 && response.status < 300) return 'accepted';
@@ -230,14 +242,27 @@ function fingerprint(env: NodeJS.ProcessEnv): string {
   return parts.join('');
 }
 
+async function probeWithRetry(probe: Probe, url: string, key: string, options: ProbeRetryOptions): Promise<ProbeStatus> {
+  const attempts = Math.max(1, options.attempts ?? PROBE_ATTEMPTS);
+  const delayMs = Math.max(0, options.retryDelayMs ?? PROBE_RETRY_DELAY_MS);
+  let status: ProbeStatus = 'unreachable';
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    status = await probe(url, key);
+    if (status !== 'unreachable') return status;
+    if (attempt < attempts && delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs * attempt));
+  }
+  return status;
+}
+
 export async function validateSupabaseProject(
   env: NodeJS.ProcessEnv = process.env,
   probe: Probe = probeSupabaseKeyAcceptance,
+  options: ProbeRetryOptions = {},
 ): Promise<SupabaseProjectAssessment> {
   const structural = assessSupabaseProject(env);
   if (!structural.ok || !structural.publicRef) return structural;
   const id = fingerprint(env);
-  if (probeCacheStore.entry?.fingerprint === id) {
+  if (probeCacheStore.entry?.fingerprint === id && probeCacheStore.entry.status !== 'unreachable') {
     const cached = probeCacheStore.entry.status;
     return {
       ...structural,
@@ -250,7 +275,7 @@ export async function validateSupabaseProject(
     };
   }
   const url = `https://${structural.publicRef}.supabase.co`;
-  const anonStatus = await probe(url, String(env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''));
+  const anonStatus = await probeWithRetry(probe, url, String(env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''), options);
   if (anonStatus !== 'accepted') {
     probeCacheStore.entry = { fingerprint: id, status: anonStatus };
     return {
@@ -260,7 +285,7 @@ export async function validateSupabaseProject(
       message: 'A chave não foi aceita pelo projeto esperado.',
     };
   }
-  const serviceStatus = await probe(url, String(env.SUPABASE_SERVICE_ROLE_KEY || ''));
+  const serviceStatus = await probeWithRetry(probe, url, String(env.SUPABASE_SERVICE_ROLE_KEY || ''), options);
   probeCacheStore.entry = { fingerprint: id, status: serviceStatus };
   return {
     ...structural,
@@ -312,7 +337,37 @@ function isDeployedVercelEnvironment(env: NodeJS.ProcessEnv): boolean {
   return vercel === 'preview' || vercel === 'production';
 }
 
-export async function warmSupabaseProjectGuard(env: NodeJS.ProcessEnv = process.env): Promise<void> {
+function scheduleBackgroundRevalidation(
+  env: NodeJS.ProcessEnv,
+  probe: Probe,
+  options: ProbeRetryOptions & { backgroundDelaysMs?: number[] },
+  round = 0,
+): void {
+  if (probeCacheStore.retryTimer) return;
+  const delays = options.backgroundDelaysMs ?? BACKGROUND_RETRY_MS;
+  const delay = delays[Math.min(round, delays.length - 1)];
+  const timer = setTimeout(() => {
+    probeCacheStore.retryTimer = null;
+    void validateSupabaseProject(env, probe, options).then(
+      (result) => {
+        if (result.probe === 'unreachable') {
+          scheduleBackgroundRevalidation(env, probe, options, round + 1);
+        } else if (!result.ok) {
+          console.error(`[supabase-project] ${result.message} probe=${result.probe}`);
+        }
+      },
+      () => scheduleBackgroundRevalidation(env, probe, options, round + 1),
+    );
+  }, delay);
+  (timer as { unref?: () => void }).unref?.();
+  probeCacheStore.retryTimer = timer;
+}
+
+export async function warmSupabaseProjectGuard(
+  env: NodeJS.ProcessEnv = process.env,
+  probe: Probe = probeSupabaseKeyAcceptance,
+  options: ProbeRetryOptions & { backgroundDelaysMs?: number[] } = {},
+): Promise<void> {
   const deployed = isDeployedVercelEnvironment(env);
   const url = String(env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
   const serviceKey = String(env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
@@ -322,9 +377,13 @@ export async function warmSupabaseProjectGuard(env: NodeJS.ProcessEnv = process.
     }
     return;
   }
-  const result = await validateSupabaseProject(env);
+  const result = await validateSupabaseProject(env, probe, options);
   if (!result.ok) {
     console.error(`[supabase-project] ${result.message} probe=${result.probe}`);
+    if (result.probe === 'unreachable') {
+      scheduleBackgroundRevalidation(env, probe, options);
+      return;
+    }
     if (deployed) throw new Error(`[supabase-project] ${result.message}`);
   }
 }
