@@ -8,10 +8,20 @@ import {
   updateCompanyAdminUser,
 } from '@/lib/companyAdminUsers';
 import { companyAdminWriteHttpStatus } from '@/lib/companyPrimaryAdmin';
-import { createAdminSupabase } from '@/lib/supabase/server';
+import { createAdminSupabase, getRequestAuthUser } from '@/lib/supabase/server';
 import { rejectIfDemoCaller } from '@/lib/demoServerGuard';
 
 export const runtime = 'nodejs';
+
+async function rejectWithoutSession(request: Request) {
+  const { user, configError } = await getRequestAuthUser(request);
+  if (user?.id) return null;
+  const invalid = Boolean(configError && /token inválido|sessão inválida/i.test(configError));
+  return NextResponse.json(
+    { error: invalid ? 'Sessão inválida.' : 'Não autenticado.', code: 'UNAUTHORIZED' },
+    { status: 401 },
+  );
+}
 
 function readAuthInput(request: Request, body?: Record<string, unknown>) {
   const url = new URL(request.url);
@@ -26,6 +36,8 @@ function readAuthInput(request: Request, body?: Record<string, unknown>) {
 }
 
 export async function GET(request: Request) {
+  const denied = await rejectWithoutSession(request);
+  if (denied) return denied;
   const { client: admin } = createAdminSupabase();
   if (!admin) {
     return NextResponse.json({ error: 'Service role não configurada.' }, { status: 500 });
@@ -47,6 +59,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const denied = await rejectWithoutSession(request);
+  if (denied) return denied;
   const { client: admin } = createAdminSupabase();
   if (!admin) {
     return NextResponse.json({ error: 'Service role não configurada.' }, { status: 500 });
@@ -107,6 +121,8 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
+  const denied = await rejectWithoutSession(request);
+  if (denied) return denied;
   const { client: admin } = createAdminSupabase();
   if (!admin) {
     return NextResponse.json({ error: 'Service role não configurada.' }, { status: 500 });

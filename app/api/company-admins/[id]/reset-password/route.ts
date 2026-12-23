@@ -5,7 +5,7 @@ import {
   resolveActorDisplayName,
   resolveCompanyAdminContextFromRequest,
 } from '@/lib/companyAdminUsers';
-import { createAdminSupabase } from '@/lib/supabase/server';
+import { createAdminSupabase, getRequestAuthUser } from '@/lib/supabase/server';
 import { DEMO_PASSWORD_BLOCKED_MESSAGE, rejectIfDemoCaller } from '@/lib/demoServerGuard';
 
 export const runtime = 'nodejs';
@@ -14,9 +14,18 @@ export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  const { user, configError } = await getRequestAuthUser(request);
+  if (!user?.id) {
+    const invalid = Boolean(configError && /token inválido|sessão inválida/i.test(configError));
+    return NextResponse.json(
+      { error: invalid ? 'Sessão inválida.' : 'Não autenticado.', code: 'UNAUTHORIZED' },
+      { status: 401 },
+    );
+  }
+
   const { client: admin } = createAdminSupabase();
   if (!admin) {
-    return NextResponse.json({ error: 'Service role não configurada.' }, { status: 500 });
+    return NextResponse.json({ error: 'Service role não configurada.' }, { status: 503 });
   }
 
   const { id: adminId } = await params;

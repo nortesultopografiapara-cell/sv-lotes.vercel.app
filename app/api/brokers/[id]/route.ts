@@ -5,7 +5,8 @@ import {
   setBrokerActiveViaAdmin,
 } from '@/lib/brokerDelete';
 import { resolveApiTenantId, assertApiTenantScope } from '@/lib/apiTenantContext';
-import { isPlatformAdmin } from '@/lib/rls';
+import { isServerPlatformAdminRole } from '@/lib/security/platformAdminRole';
+import { privilegedProfileStatusDecision } from '@/lib/security/privilegedCallerStatus';
 import { isTenantAdminRole } from '@/lib/ownerProjectAccess';
 import { normalizeUserRole } from '@/lib/rolePermissions';
 import {
@@ -40,7 +41,10 @@ async function authorizeBrokerMutation(request: Request) {
 
   const profile = await resolveCallerProfile(admin, user.id);
   const callerRole = normalizeUserRole(profile?.role);
-  if (!isPlatformAdmin(callerRole) && !isTenantAdminRole(callerRole)) {
+  if (!profile || !privilegedProfileStatusDecision(profile.status).allow) {
+    return { error: NextResponse.json({ error: 'Permissão negada.' }, { status: 403 }) };
+  }
+  if (!isServerPlatformAdminRole(callerRole) && !isTenantAdminRole(callerRole)) {
     return { error: NextResponse.json({ error: 'Permissão negada.' }, { status: 403 }) };
   }
 
@@ -53,7 +57,7 @@ async function authorizeBrokerMutation(request: Request) {
     queryTenantId: authInput.impersonatingTenantId || authInput.tenantId,
   });
 
-  if (!isPlatformAdmin(callerRole)) {
+  if (!isServerPlatformAdminRole(callerRole)) {
     if (!tenantId) {
       return {
         error: NextResponse.json(
@@ -128,7 +132,7 @@ export async function PATCH(
         userRole: callerRole,
         userTenantId: profile?.tenant_id || profile?.company_id || null,
       },
-      isPlatformAdmin(callerRole),
+      isServerPlatformAdminRole(callerRole),
     );
 
     return NextResponse.json({
@@ -180,7 +184,7 @@ export async function DELETE(
         userRole: callerRole,
         userTenantId: profile?.tenant_id || profile?.company_id || null,
       },
-      isPlatformAdmin(callerRole),
+      isServerPlatformAdminRole(callerRole),
     );
 
     return NextResponse.json({

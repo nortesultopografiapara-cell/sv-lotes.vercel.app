@@ -9,6 +9,7 @@ import { canCreateBroker } from '@/lib/saasPlanEnforcement';
 import { isServerPlatformAdminRole } from '@/lib/security/platformAdminRole';
 import { authorizeBrokerCreate } from '@/lib/security/usersIdentityGuard';
 import { existingBrokerProfileDecision } from '@/lib/security/brokerCreateExistingUser';
+import { serviceClientGate } from '@/lib/security/supabaseProjectGuard';
 import { getRequestAuthUser } from '@/lib/supabase/server';
 import { normalizeUserRole } from '@/lib/rolePermissions';
 
@@ -47,10 +48,14 @@ export async function POST(req: Request) {
       throw new Error('O tenantId é obrigatório para cadastrar um corretor.');
     }
 
+    const serviceGate = serviceClientGate(process.env);
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-    if (!supabaseUrl || !serviceKey) {
-      return NextResponse.json({ error: 'Erro de infraestrutura: SUPABASE_SERVICE_ROLE_KEY ausente.' }, { status: 503 });
+    if (!serviceGate.ok || !supabaseUrl || !serviceKey) {
+      return NextResponse.json(
+        { error: serviceGate.ok ? 'Service role não configurada.' : serviceGate.error },
+        { status: 503 },
+      );
     }
 
     const admin = createClient(
@@ -62,14 +67,14 @@ export async function POST(req: Request) {
 
     const { data: profile, error: profileError } = await admin
       .from('users')
-      .select('role, status, tenant_id')
+      .select('role, status, tenant_id, company_id')
       .eq('id', caller.id)
       .maybeSingle();
     if (profileError) {
       return NextResponse.json({ error: 'Não foi possível confirmar a autorização.' }, { status: 503 });
     }
     const callerRole = normalizeUserRole(profile?.role);
-    const callerTenantId = profile?.tenant_id || null;
+    const callerTenantId = profile?.tenant_id || profile?.company_id || null;
     const gate = authorizeBrokerCreate({
       sessionUserId: caller.id,
       callerRole,

@@ -15,7 +15,7 @@ import {
   type OwnersRequestAuthInput,
 } from '@/lib/ownersAdmin';
 import { normalizeUserRole } from '@/lib/rolePermissions';
-import { isPlatformAdmin } from '@/lib/rls';
+import { isServerPlatformAdminRole } from '@/lib/security/platformAdminRole';
 import { isTenantAdminRole } from '@/lib/ownerProjectAccess';
 import { formatAdminsLimitMessage } from '@/lib/saasPlanEnforcementMessages';
 import { resolveTenantAdminLimit } from '@/lib/saasPlanEnforcement';
@@ -108,7 +108,7 @@ export function assertTenantAccess(
   targetTenantId: string,
   callerRole?: string | null,
 ): { ok: boolean; error?: string } {
-  if (isPlatformAdmin(normalizeUserRole(callerRole))) {
+  if (isServerPlatformAdminRole(callerRole)) {
     return { ok: true };
   }
   if (!callerTenantId || callerTenantId !== targetTenantId) {
@@ -500,7 +500,7 @@ export function assertCallerCanManageCompanyAdmins(role?: string | null): {
   ok: boolean;
   error?: string;
 } {
-  if (isPlatformAdmin(normalizeUserRole(role)) || isTenantAdminRole(role)) {
+  if (isServerPlatformAdminRole(role) || isTenantAdminRole(role)) {
     return { ok: true };
   }
   return { ok: false, error: 'Permissão negada.' };

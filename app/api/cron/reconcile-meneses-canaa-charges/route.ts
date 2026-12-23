@@ -4,6 +4,7 @@
  * Preview-only; token obrigatório; allowlist rígida; sem recriar cobrança.
  */
 import { NextRequest, NextResponse } from 'next/server';
+import { isExecutionEnvironmentBlockingRealOutbound } from '@/lib/homolog/executionEnvironment';
 import { createServiceSupabase } from '@/lib/apiSuperAdmin';
 import { getCompanyChargeStatus } from '@/lib/finance/asaasCompanyChargeService';
 import { loadAsaasApiKeyForFinancialAccount } from '@/lib/finance/companyFinancialAccountRepository';
@@ -145,6 +146,9 @@ export async function GET(req: NextRequest) {
   const token = req.headers.get('x-diag-token') || req.nextUrl.searchParams.get('token');
   if (token !== DIAG_TOKEN) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+  if (isExecutionEnvironmentBlockingRealOutbound()) {
+    return NextResponse.json({ ok: false, skipped: true, reason: 'outbound-blocked' }, { status: 403 });
   }
 
   try {

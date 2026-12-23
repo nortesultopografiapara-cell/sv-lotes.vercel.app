@@ -8,6 +8,7 @@ import {
   extractCompanyAsaasBankSlipIdentification,
 } from '@/lib/finance/asaasCompanyLateFees';
 import { assertHomologOutboundAllowed } from '@/lib/homolog/env';
+import { assertLiveExternalCallAllowed } from '@/lib/homolog/executionEnvironment';
 import {
   ASAAS_OWN_WALLETS_PATH,
   ASAAS_WALLET_EMPTY_RESPONSE_MESSAGE,
@@ -149,6 +150,7 @@ export async function asaasCompanyFetch<T>(
   init?: RequestInit,
 ): Promise<T> {
   assertHomologOutboundAllowed();
+  assertLiveExternalCallAllowed();
   const method = String(init?.method || 'GET').toUpperCase();
   const timeoutMs =
     method === 'GET' ? ASAAS_COMPANY_HTTP_READ_TIMEOUT_MS : ASAAS_COMPANY_HTTP_WRITE_TIMEOUT_MS;

@@ -6,7 +6,8 @@
  * GET /api/admin/inter/sale-charges-reconcile?companyId=&saleId=
  */
 import { NextResponse } from 'next/server';
-import { isPlatformAdmin } from '@/lib/rls';
+import { isExecutionEnvironmentBlockingRealOutbound } from '@/lib/homolog/executionEnvironment';
+import { isServerPlatformAdminRole } from '@/lib/security/platformAdminRole';
 import { normalizeUserRole } from '@/lib/rolePermissions';
 import {
   CALLER_PROFILE_SELECT,
@@ -43,8 +44,11 @@ export async function GET(request: Request) {
     .eq('id', user.id)
     .maybeSingle();
   const role = normalizeUserRole(profile?.role);
-  if (role !== 'SUPER_ADMIN' || !isPlatformAdmin(role)) {
+  if (!isServerPlatformAdminRole(role)) {
     return NextResponse.json({ error: 'Permissão negada.' }, { status: 403 });
+  }
+  if (isExecutionEnvironmentBlockingRealOutbound()) {
+    return NextResponse.json({ ok: false, skipped: true, reason: 'outbound-blocked' }, { status: 403 });
   }
 
   const url = new URL(request.url);

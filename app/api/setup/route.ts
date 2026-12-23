@@ -1,20 +1,25 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import { createServiceSupabase } from '@/lib/apiSuperAdmin';
+import { authorizePlatformAdminRequest } from '@/lib/security/adminAuthorization';
+import { getSetupClientForTests } from '@/lib/security/authRouteTestHooks';
 
-export async function GET() {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-  const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-  const supabase = createClient(supabaseUrl, supabaseKey);
-
-  // Read schema of companies
-  const { data, error } = await supabase.from('companies').select('address').limit(1);
-  
-  if (error) {
-    // Column doesn't exist. Apply migration via PostgREST RPC if possible.
-    // Wait, Supabase provides an RPC to execute arbitrary SQL on some environments? No.
-    // But how can I apply DDL? I'll just check if the column exists.
-    return NextResponse.json({ exists: false, error: error.message });
+export async function GET(request: Request) {
+  const auth = await authorizePlatformAdminRequest(request);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
 
-  return NextResponse.json({ exists: true });
+  const testClient = getSetupClientForTests();
+  const created = testClient ? { client: testClient, error: undefined } : createServiceSupabase();
+  const client = created.client;
+  const error = created.error;
+  if (!client) {
+    return NextResponse.json({ error: error || 'Serviço indisponível.' }, { status: 503 });
+  }
+
+  const { error: queryError } = await client.from('companies').select('id').limit(1);
+  if (queryError) {
+    return NextResponse.json({ ok: false }, { status: 503 });
+  }
+  return NextResponse.json({ ok: true });
 }

@@ -21,7 +21,7 @@ import {
   isTenantEnterpriseAdminRole,
   OWNER_READ_ONLY_DENIED_MESSAGE,
 } from '@/lib/rolePermissions';
-import { isPlatformAdmin } from '@/lib/rls';
+import { isServerPlatformAdminRole } from '@/lib/security/platformAdminRole';
 import { normalizeWhatsAppPhone } from '@/lib/whatsapp/clickToChat';
 import {
   CLIENT_PORTAL_PATH,
@@ -144,7 +144,7 @@ export function receiptBelongsToTenant(
 export function canDispatchChargeWhatsAppBatch(role?: string | null): boolean {
   if (isOwnerRole(role)) return false;
   if (isTenantEnterpriseAdminRole(role)) return true;
-  return isPlatformAdmin(role);
+  return isServerPlatformAdminRole(role);
 }
 
 export function chargeWhatsAppBatchRoleDeniedMessage(role?: string | null): string | null {

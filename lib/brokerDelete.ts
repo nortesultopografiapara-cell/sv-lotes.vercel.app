@@ -5,7 +5,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { rankBrokersBySalesValue } from '@/lib/brokerDashboardStats';
 import { canReactivateBroker } from '@/lib/saasPlanEnforcement';
-import { isPlatformAdmin, type RlsContext } from '@/lib/rls';
+import { type RlsContext } from '@/lib/rls';
+import { isServerPlatformAdminRole } from '@/lib/security/platformAdminRole';
 import { isTenantEnterpriseAdminRole } from '@/lib/rolePermissions';
 
 export type BrokerRow = {
@@ -131,7 +132,7 @@ export function canDeleteBrokerInTenant(params: {
   brokerTenantId: string;
   isSuperAdmin: boolean;
 }): boolean {
-  if (params.isSuperAdmin || isPlatformAdmin(params.userRole)) return true;
+  if (params.isSuperAdmin || isServerPlatformAdminRole(params.userRole)) return true;
   if (!isTenantEnterpriseAdminRole(params.userRole)) return false;
   const userTenant = params.userTenantId ? String(params.userTenantId).trim() : '';
   return !!userTenant && userTenant === params.brokerTenantId;
@@ -145,7 +146,7 @@ export function assertCanDeleteBrokerInTenant(params: {
 }): void {
   if (canDeleteBrokerInTenant(params)) return;
 
-  if (!isTenantEnterpriseAdminRole(params.userRole) && !isPlatformAdmin(params.userRole)) {
+  if (!isTenantEnterpriseAdminRole(params.userRole) && !isServerPlatformAdminRole(params.userRole)) {
     throw new BrokerDeleteError('Somente administradores podem excluir corretores.', {
       userRole: params.userRole,
       brokerTenantId: params.brokerTenantId,

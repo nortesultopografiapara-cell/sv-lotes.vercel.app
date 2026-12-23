@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { isPlatformAdmin } from '@/lib/rls';
+import { isServerPlatformAdminRole } from '@/lib/security/platformAdminRole';
 import { resolveUsersTenantId } from '@/lib/ownersAdmin';
 import {
   isTenantEnterpriseAdminRole,
@@ -57,7 +57,7 @@ export async function authorizeTenantBilling(
 
   const canAccess =
     isTenantEnterpriseAdminRole(role) ||
-    (isPlatformAdmin(role) && Boolean(tenantId));
+    (isServerPlatformAdminRole(role) && Boolean(tenantId));
 
   if (!canAccess) {
     return {

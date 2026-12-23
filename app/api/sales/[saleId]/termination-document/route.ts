@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { isPlatformAdmin } from '@/lib/rls';
+import { isServerPlatformAdminRole } from '@/lib/security/platformAdminRole';
 import {
   isTenantEnterpriseAdminRole,
   normalizeUserRole,
@@ -130,7 +130,7 @@ export async function POST(
 
     const profile = await resolveCallerProfile(auth.admin, auth.userId);
     const role = normalizeUserRole(profile?.role);
-    if (!isPlatformAdmin(role) && !isTenantEnterpriseAdminRole(role)) {
+    if (!isServerPlatformAdminRole(role) && !isTenantEnterpriseAdminRole(role)) {
       return NextResponse.json(
         { success: false, error: 'Apenas administradores podem regenerar o PDF do termo.' },
         { status: 403 },

@@ -7,7 +7,7 @@
 
 import { canManageGisProject, isBrokerRole } from '@/lib/rolePermissions';
 import { guardOwnerWriteRole } from '@/lib/ownerWriteGuard';
-import { isPlatformAdmin } from '@/lib/rls';
+import { isServerPlatformAdminRole } from '@/lib/security/platformAdminRole';
 import { isCanceledFinanceReceipt } from '@/lib/finance/saleChargesShared';
 
 export type ManualReceiptMarkPaidRow = {
@@ -78,7 +78,7 @@ export function decideManualReceiptMarkPaid(input: {
   const receiptCompany = text(input.receipt.companyId);
   const sameCompany = Boolean(operatorTenant)
     && (operatorTenant === receiptTenant || operatorTenant === receiptCompany);
-  if (!isPlatformAdmin(input.operatorRole) && !sameCompany) {
+  if (!isServerPlatformAdminRole(input.operatorRole) && !sameCompany) {
     return { ok: false, code: 'tenant_mismatch' };
   }
 

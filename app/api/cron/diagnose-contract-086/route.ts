@@ -3,6 +3,7 @@
  * Header: x-diag-token: sv-lotes-diag-meneses-086
  */
 import { NextRequest, NextResponse } from 'next/server';
+import { isExecutionEnvironmentBlockingRealOutbound } from '@/lib/homolog/executionEnvironment';
 import { createServiceSupabase } from '@/lib/apiSuperAdmin';
 import { generateContractHTML } from '@/lib/contractTemplate';
 import { resolveContractPaymentDates } from '@/lib/contractPaymentDates';
@@ -47,6 +48,9 @@ export async function GET(request: NextRequest) {
   const token = request.headers.get('x-diag-token');
   if (token !== DIAG_TOKEN) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  }
+  if (isExecutionEnvironmentBlockingRealOutbound()) {
+    return NextResponse.json({ ok: false, skipped: true, reason: 'outbound-blocked' }, { status: 403 });
   }
 
   const { client: sb, error: configError } = createServiceSupabase();

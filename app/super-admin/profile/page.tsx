@@ -25,6 +25,7 @@ export default function MasterProfilePage() {
   const [errorMsg, setErrorMsg] = useState('');
   
   const [passwordForm, setPasswordForm] = useState({
+    currentPassword: '',
     newPassword: '',
     confirmPassword: ''
   });
@@ -70,7 +71,7 @@ export default function MasterProfilePage() {
             'Authorization': `Bearer ${session.access_token}`
          },
          body: JSON.stringify({
-            email: user.email,
+            currentPassword: passwordForm.currentPassword,
             newPassword: passwordForm.newPassword
          })
       });
@@ -82,7 +83,7 @@ export default function MasterProfilePage() {
       }
       
       setSuccessMsg('Senha alterada com sucesso. Use a nova senha no próximo login.');
-      setPasswordForm({ newPassword: '', confirmPassword: '' });
+      setPasswordForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
       
     } catch (e: any) {
       setErrorMsg(e.message);
@@ -144,6 +145,17 @@ export default function MasterProfilePage() {
              <form onSubmit={handlePasswordChange} className="space-y-4 pt-6 border-t border-[#1f232b]">
                 <h4 className="text-sm font-semibold text-gray-300">Alterar Senha de Acesso</h4>
                 <div>
+                   <label className="block text-xs text-gray-500 mb-1">Senha atual</label>
+                   <input
+                      type="password"
+                      required
+                      autoComplete="current-password"
+                      value={passwordForm.currentPassword}
+                      onChange={(e) => setPasswordForm({ ...passwordForm, currentPassword: e.target.value })}
+                      className="w-full bg-[#0b1111] border border-[#2d3340] rounded-lg py-2.5 px-3 text-sm text-white focus:outline-none focus:border-blue-500 transition-colors"
+                   />
+                </div>
+                <div>
                    <label className="block text-xs text-gray-500 mb-1">Nova Senha</label>
                    <input 
                       type="password" 
@@ -165,7 +177,7 @@ export default function MasterProfilePage() {
                 </div>
                 <button 
                   type="submit"
-                  disabled={loading || !passwordForm.newPassword}
+                  disabled={loading || !passwordForm.currentPassword || !passwordForm.newPassword}
                   className="w-full py-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold text-sm transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
                 >
                   {loading ? <Loader2 className="w-4 h-4 animate-spin"/> : <Key className="w-4 h-4" />} Alterar Minha Senha

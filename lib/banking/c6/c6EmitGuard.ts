@@ -6,6 +6,7 @@
 import type { BankEnvironment } from '@/lib/banking/types';
 import { isC6CompanyOperationEnabled } from '@/lib/banking/c6/c6CompanyAccess';
 import { isProductionSupabaseRuntime } from '@/lib/homolog/env';
+import { isExecutionEnvironmentBlockingRealOutbound } from '@/lib/homolog/executionEnvironment';
 
 export const C6_EMIT_NOT_HOMOLOGATED_MESSAGE =
   'Integração C6 Bank ainda não homologada para emissão.';
@@ -66,7 +67,8 @@ export function isC6ConfigPersistBlocked(
 
 /**
  * Chamada remota C6.
- * Sandbox fora do host de Production permanece no comportamento já homologado.
+ * Preview, Development e NODE_ENV local fecham sandbox e production.
+ * Na Production da Vercel, sandbox fora do host de Production permanece no fluxo publicado.
  * Production só abre a operação nomeada para a empresa com essa concessão.
  */
 export function isC6RemoteOperationBlocked(
@@ -75,6 +77,7 @@ export function isC6RemoteOperationBlocked(
   companyId?: string | null,
   operation: 'connection' | 'emission' = 'emission',
 ): boolean {
+  if (isExecutionEnvironmentBlockingRealOutbound()) return true;
   const production =
     String(environment || '').trim().toUpperCase() === 'PRODUCTION' ||
     isProductionSupabaseRuntime(supabaseUrl);

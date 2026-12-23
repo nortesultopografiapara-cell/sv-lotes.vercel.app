@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createServiceSupabase } from '@/lib/apiSuperAdmin';
+import { isExecutionEnvironmentBlockingRealOutbound } from '@/lib/homolog/executionEnvironment';
 import { describeCronAuthFailure, isCronSecretValid } from '@/lib/saasCronAuth';
 import { tickDueInterResumeJobs } from '@/lib/banking/inter/interSaleChargesResumeService';
 import { isInterResumeLiveEmitFlagEnabled } from '@/lib/banking/inter/interResumeLiveEmitFlag';
@@ -14,6 +15,9 @@ async function handle(request: Request) {
       { error: 'Unauthorized', detail: describeCronAuthFailure() },
       { status: 401 },
     );
+  }
+  if (isExecutionEnvironmentBlockingRealOutbound()) {
+    return NextResponse.json({ ok: false, skipped: true, reason: 'outbound-blocked' }, { status: 403 });
   }
   const { client: admin, error } = createServiceSupabase();
   if (!admin) return NextResponse.json({ error }, { status: 500 });

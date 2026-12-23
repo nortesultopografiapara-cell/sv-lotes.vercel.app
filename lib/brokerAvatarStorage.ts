@@ -20,7 +20,7 @@ import {
   resolveBrokerMutationColumn,
   type BrokerRow,
 } from '@/lib/brokerDelete';
-import { isPlatformAdmin } from '@/lib/rls';
+import { isServerPlatformAdminRole } from '@/lib/security/platformAdminRole';
 
 export { canManageBrokerInTenant as canManageBrokerAvatar };
 
@@ -41,7 +41,7 @@ export function assertCanManageBrokerAvatar(
     userRole: String(actor.role || ''),
     userTenantId: actor.tenantId || null,
     brokerTenantId,
-    isSuperAdmin: isPlatformAdmin(actor.role),
+    isSuperAdmin: isServerPlatformAdminRole(actor.role),
   });
   if (!allowed) {
     throw new Error('Somente o administrador da empresa pode gerenciar a foto do corretor.');

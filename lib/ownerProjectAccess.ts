@@ -1,5 +1,5 @@
 import { normalizeUserRole } from '@/lib/rolePermissions';
-import { isPlatformAdmin } from '@/lib/rls';
+import { isServerPlatformAdminRole } from '@/lib/security/platformAdminRole';
 
 export const OWNER_ROLE = 'OWNER';
 
@@ -43,7 +43,7 @@ export function isOwnerUser(user?: OwnerAccessUser | null): boolean {
 
 export function isTenantAdminRole(role?: string | null): boolean {
   const normalized = normalizeUserRole(role);
-  if (isPlatformAdmin(normalized)) return true;
+  if (isServerPlatformAdminRole(normalized)) return true;
   return ['ADMIN', 'COMPANY_ADMIN', 'ADMIN_EMPRESA'].includes(normalized);
 }
 
@@ -89,7 +89,7 @@ export function canOwnerAccessProject(
 ): boolean {
   if (!projectId) return false;
   if (!user) return false;
-  if (isPlatformAdmin(user.role) || isTenantAdminRole(user.role)) return true;
+  if (isServerPlatformAdminRole(user.role) || isTenantAdminRole(user.role)) return true;
   if (!isOwnerUser(user)) return true;
   if (!allowedProjectIds?.length) return false;
   return allowedProjectIds.includes(projectId);
