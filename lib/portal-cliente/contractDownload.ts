@@ -107,7 +107,7 @@ export async function loadPortalContractPdfForDownload(
 
   const signedUrl = String(contract.pdf_signed_url || '').trim();
   if (signedUrl) {
-    const bytes = await fetchPdfBytesFromUrl(signedUrl);
+    const bytes = await fetchPdfBytesFromUrl(signedUrl, admin);
     if (bytes) {
       return { bytes, source: 'pdf_signed_url', contractNumber };
     }
@@ -115,7 +115,7 @@ export async function loadPortalContractPdfForDownload(
 
   const pdfUrl = String(contract.pdf_url || '').trim();
   if (pdfUrl) {
-    const bytes = await fetchPdfBytesFromUrl(pdfUrl);
+    const bytes = await fetchPdfBytesFromUrl(pdfUrl, admin);
     if (bytes) {
       return { bytes, source: 'pdf_url', contractNumber };
     }

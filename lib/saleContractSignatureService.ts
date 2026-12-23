@@ -77,7 +77,10 @@ import {
   applyElectronicSignatureStampsToContractHtml,
   buildElectronicStampsFromSignatureParties,
 } from '@/lib/saleContractSignaturePartySlots';
-import { SaleContractSignatureError } from '@/lib/saleContractSignatureErrors';
+import {
+  SALE_SIGNATURE_COMPLETION_IN_PROGRESS_MESSAGE,
+  SaleContractSignatureError,
+} from '@/lib/saleContractSignatureErrors';
 import {
   assertContractVersionAcceptsSignature,
   assertSignatureContentUnchanged,
@@ -1073,13 +1076,14 @@ export async function signSaleContractByVendor(
     const retry = await completeSaleContractSignature(supabaseAdmin, signatureRow, {
       trigger: 'MANUAL_RETRY',
     });
+    if (retry.documentStatus === 'IN_PROGRESS') {
+      throw new SaleContractSignatureError(SALE_SIGNATURE_COMPLETION_IN_PROGRESS_MESSAGE, 'in_progress');
+    }
     if (retry.documentStatus !== 'COMPLETED' && retry.documentStatus !== 'LEGACY') {
       throw new SaleContractSignatureError(
-        retry.documentStatus === 'IN_PROGRESS'
-          ? 'A conclusão desta assinatura já está em andamento. Aguarde alguns instantes.'
-          : retry.documentStatus === 'NOT_READY'
-            ? 'Ainda há participantes pendentes neste processo de assinatura.'
-            : `${SIGNED_DOCUMENT_PENDING_MESSAGE} ${retry.message || ''}`.trim(),
+        retry.documentStatus === 'NOT_READY'
+          ? 'Ainda há participantes pendentes neste processo de assinatura.'
+          : `${SIGNED_DOCUMENT_PENDING_MESSAGE} ${retry.message || ''}`.trim(),
         'storage',
       );
     }
@@ -1873,10 +1877,7 @@ export async function completeSaleContractSignature(
   }
   if (claim.kind === 'busy') {
     if (options.beforeStore) {
-      throw new SaleContractSignatureError(
-        'A conclusão desta assinatura já está em andamento. Aguarde alguns instantes.',
-        'db_save',
-      );
+      throw new SaleContractSignatureError(SALE_SIGNATURE_COMPLETION_IN_PROGRESS_MESSAGE, 'in_progress');
     }
     return { documentStatus: 'IN_PROGRESS', pdfSignedUrl: null };
   }

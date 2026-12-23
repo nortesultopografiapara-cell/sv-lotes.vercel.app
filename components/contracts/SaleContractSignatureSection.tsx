@@ -42,6 +42,10 @@ import {
 } from '@/lib/saleContractSignatureStatus';
 import { isSaleContractFullySigned } from '@/lib/saleContractDashboardStats';
 import { canShowVendorSignButton } from '@/lib/saleContractBilateralSignature';
+import {
+  SALE_SIGNATURE_COMPLETION_IN_PROGRESS_CODE,
+  SALE_SIGNATURE_COMPLETION_IN_PROGRESS_MESSAGE,
+} from '@/lib/saleContractSignatureErrors';
 import { blockOwnerWriteOnClient } from '@/lib/ownerWriteGuard';
 import { SaleContractVendorSignModal } from '@/components/contracts/SaleContractVendorSignModal';
 import {
@@ -353,6 +357,7 @@ export const SaleContractSignatureSection = forwardRef<
         const signatureId = await resolveSignatureIdForVendorSign();
         const { ok, data, error: fetchError } = await fetchJsonWithTimeout<{
           error?: string;
+          code?: string;
           signature?: ContractSignatureRow;
         }>(
           `/api/contracts/${contract.id}/signature/sign-vendor`,
@@ -373,6 +378,11 @@ export const SaleContractSignatureSection = forwardRef<
           CONTRACTS_FETCH_TIMEOUT_MS,
         );
         if (!ok) {
+          if (data?.code === SALE_SIGNATURE_COMPLETION_IN_PROGRESS_CODE) {
+            setDocumentNotice(SALE_SIGNATURE_COMPLETION_IN_PROGRESS_MESSAGE);
+            window.setTimeout(() => void loadSignature(), 4000);
+            throw new Error(SALE_SIGNATURE_COMPLETION_IN_PROGRESS_MESSAGE);
+          }
           throw new Error(fetchError || data?.error || 'Falha ao assinar como vendedor.');
         }
         const json = data || {};

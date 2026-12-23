@@ -1579,6 +1579,16 @@ export default function ContractsPage() {
     }
   };
 
+  // O link gravado no contrato expira; o arquivo imutável é servido pela rota autenticada.
+  const handleAbrirPDFAssinado = () => {
+    if (!selectedContract) return;
+    window.open(
+      `/api/contracts/${selectedContract.id}/pdf?inline=1`,
+      "_blank",
+      "noopener,noreferrer",
+    );
+  };
+
   const handleImprimir = async () => {
     if (!selectedContract) return;
     if (!ensureCustomerValidForContractAction(selectedContract)) return;
@@ -2845,16 +2855,7 @@ export default function ContractsPage() {
                           <button
                             type="button"
                             onClick={() => {
-                              const url = String(
-                                (
-                                  selectedContract as {
-                                    pdf_signed_url?: string | null;
-                                  }
-                                ).pdf_signed_url || "",
-                              ).trim();
-                              if (url) {
-                                window.open(url, "_blank", "noopener,noreferrer");
-                              }
+                              handleAbrirPDFAssinado();
                             }}
                             className="flex items-center gap-2 px-4 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-500 transition-colors text-sm font-medium shadow-sm"
                           >

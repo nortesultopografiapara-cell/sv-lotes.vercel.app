@@ -26,6 +26,16 @@ import {
   completeSaleContractSignature,
   type ContractSignatureRow,
 } from '../lib/saleContractSignatureService';
+import {
+  isSaleSignatureCompletionInProgress,
+  SALE_SIGNATURE_COMPLETION_IN_PROGRESS_CODE,
+  SALE_SIGNATURE_COMPLETION_IN_PROGRESS_MESSAGE,
+  SaleContractSignatureError,
+  saleSignatureErrorHttpStatus,
+} from '../lib/saleContractSignatureErrors';
+import { toPublicVendorSignError, type VendorSignExecuteResult } from '../lib/saleContractVendorSignAuth';
+import { fetchPdfBytesFromUrl } from '../lib/saasContractPdfHttp';
+import { downloadContractStorageObject, parseProjectStorageUrl } from '../lib/storage/contractStorageRead';
 
 const ROOT = process.cwd();
 let passed = 0;
@@ -585,7 +595,103 @@ async function main(): Promise<void> {
     assert(db.rows('audit_logs').filter((a) => a.action === 'CONTRACT_SIGNED_DOCUMENT_STORED').length === 1, 'uma auditoria');
   });
 
+  await test('vendedor durante conclusão em andamento: conflito 409, nada registrado', async () => {
+    const db = seed();
+    await freeze(db);
+    const held = await claimSignatureCompletion(db.client(), claimInput);
+    assert(held.kind === 'claimed', held.kind);
+    let recorded = false;
+    let caught: unknown = null;
+    try {
+      await completeSaleContractSignature(db.client(), signatureRow(db), {
+        trigger: 'SIGNING_ACT',
+        generatePdf: gen,
+        beforeStore: async () => {
+          recorded = true;
+        },
+      });
+    } catch (e) {
+      caught = e;
+    }
+    assert(isSaleSignatureCompletionInProgress(caught), String(caught));
+    assert(saleSignatureErrorHttpStatus(caught) === 409, 'HTTP 409');
+    assert(!recorded, 'assinatura não registrada');
+    assert(db.rows('contracts')[0].status === 'ativo', 'contrato intocado');
+    const pub = toPublicVendorSignError({ ok: false, code: 'completion_in_progress' } as VendorSignExecuteResult);
+    assert(pub.code === SALE_SIGNATURE_COMPLETION_IN_PROGRESS_CODE && pub.error === SALE_SIGNATURE_COMPLETION_IN_PROGRESS_MESSAGE, 'resposta pública');
+  });
+  await test('mapeamento HTTP: validação 400, conflito 409, falha interna 500', () => {
+    assert(saleSignatureErrorHttpStatus(new SaleContractSignatureError('x', 'validation')) === 400, '400');
+    assert(saleSignatureErrorHttpStatus(new SaleContractSignatureError('x', 'in_progress')) === 409, '409');
+    assert(saleSignatureErrorHttpStatus(new SaleContractSignatureError('x', 'storage')) === 500, '500');
+    assert(saleSignatureErrorHttpStatus(new Error('x')) === 500, 'erro genérico 500');
+  });
+
+  console.log('Acesso ao PDF sem depender do link temporário');
+  const PROJECT = 'https://abcdefghijklmnopqrst.supabase.co';
+  await test('URL do Storage do projeto: pública, assinada e autenticada', () => {
+    const pub = parseProjectStorageUrl(`${PROJECT}/storage/v1/object/public/company-assets/contracts/sale-signed/t/000_1.pdf`, PROJECT);
+    const sig = parseProjectStorageUrl(`${PROJECT}/storage/v1/object/sign/sale-documents/t/contracts/signed-final/a%20b.pdf?token=x`, PROJECT);
+    const auth = parseProjectStorageUrl(`${PROJECT}/storage/v1/object/authenticated/sale-documents/t/x.pdf`, PROJECT);
+    assert(pub?.bucket === 'company-assets' && pub.path === 'contracts/sale-signed/t/000_1.pdf', 'pública');
+    assert(sig?.bucket === 'sale-documents' && sig.path === 't/contracts/signed-final/a b.pdf', 'assinada');
+    assert(auth?.bucket === 'sale-documents', 'autenticada');
+    assert(parseProjectStorageUrl('https://outro.supabase.co/storage/v1/object/public/b/x.pdf', PROJECT) === null, 'outro host');
+    assert(parseProjectStorageUrl(`${PROJECT}/storage/v1/object/public/b/../x.pdf`, PROJECT) === null, 'travessia');
+  });
+  await test('link assinado vencido: PDF lido do Storage pelo servidor, mesmos bytes', async () => {
+    const prev = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    process.env.NEXT_PUBLIC_SUPABASE_URL = PROJECT;
+    try {
+      const db = seed();
+      db.objects.set(`${SIGNED_DOCUMENTS_BUCKET}/t/contracts/signed-final/c/1/s.pdf`, PDF);
+      const expired = `${PROJECT}/storage/v1/object/sign/${SIGNED_DOCUMENTS_BUCKET}/t/contracts/signed-final/c/1/s.pdf?token=vencido`;
+      const bytes = await fetchPdfBytesFromUrl(expired, db.client());
+      assert(bytes && sha256Hex(bytes) === sha256Hex(PDF), 'bytes idênticos');
+    } finally {
+      process.env.NEXT_PUBLIC_SUPABASE_URL = prev;
+    }
+  });
+  await test('original legado fora do bucket público: entregue pela cópia conferida', async () => {
+    const prev = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    process.env.NEXT_PUBLIC_SUPABASE_URL = PROJECT;
+    try {
+      const db = seed();
+      const source = 'contracts/sale-signed/t/000_1.pdf';
+      const dest = `t/contracts/legacy-public/sale-signed/000_1/${sha256Hex(PDF)}.pdf`;
+      db.objects.set(`sale-documents/${dest}`, PDF);
+      db.rows('legacy_public_document_copies').push({
+        source_bucket: 'company-assets', source_path: source, dest_bucket: 'sale-documents',
+        dest_path: dest, dest_sha256: sha256Hex(PDF), copied_at: '2026-12-23T00:00:00Z',
+      });
+      const bytes = await fetchPdfBytesFromUrl(`${PROJECT}/storage/v1/object/public/company-assets/${source}`, db.client());
+      assert(bytes && sha256Hex(bytes) === sha256Hex(PDF), 'cópia entregue');
+      db.objects.set(`sale-documents/${dest}`, new Uint8Array(Buffer.from('%PDF-adulterado', 'latin1')));
+      const tampered = await downloadContractStorageObject(db.client(), { bucket: 'company-assets', path: source });
+      assert(tampered === null, 'cópia divergente não é entregue');
+    } finally {
+      process.env.NEXT_PUBLIC_SUPABASE_URL = prev;
+    }
+  });
+
   console.log('Fiação estática');
+  await test('rotas de assinatura respondem 409 para conclusão em andamento', () => {
+    const vendor = fs.readFileSync(path.join(ROOT, 'app/api/contracts/[id]/signature/sign-vendor/route.ts'), 'utf8');
+    const pub = fs.readFileSync(path.join(ROOT, 'app/api/sign/sale/[token]/route.ts'), 'utf8');
+    assert(vendor.includes("code === 'completion_in_progress') return 409"), 'rota do vendedor');
+    assert(pub.includes('saleSignatureErrorHttpStatus(err)'), 'rota pública');
+  });
+  await test('edição cadastral consulta a proteção antes de marcar needs_regenerar', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'lib/saleCadastralEditService.ts'), 'utf8');
+    const guard = src.indexOf('assessContractProtection(admin');
+    const mark = src.indexOf('needs_regenerar: true');
+    assert(guard > 0 && mark > guard, 'proteção antes da marca');
+  });
+  await test('tela de contratos não abre o link temporário gravado', () => {
+    const page = fs.readFileSync(path.join(ROOT, 'app/contracts/page.tsx'), 'utf8');
+    assert(!/window\.open\(\s*url/.test(page), 'window.open(url)');
+    assert(page.includes('/pdf?inline=1'), 'rota autenticada');
+  });
   await test('nenhum upsert no serviço de assinatura e no módulo do documento', () => {
     const service = fs.readFileSync(path.join(ROOT, 'lib/saleContractSignatureService.ts'), 'utf8');
     const doc = fs.readFileSync(path.join(ROOT, 'lib/saleContractSignedDocument.ts'), 'utf8');

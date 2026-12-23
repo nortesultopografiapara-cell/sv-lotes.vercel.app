@@ -13,6 +13,7 @@ import {
   type FinancePreservationFingerprint,
   type SaleCadastralFormLike,
 } from '@/lib/saleCadastralEdit';
+import { assessContractProtection, CONTRACT_PROTECTION_MESSAGES } from '@/lib/bulkContractRegenerateGuard';
 import { isPartnerPanelAdmin } from '@/lib/partnerPanelAdmin';
 import { isPaidFinanceReceipt } from '@/lib/saleEditFinanceRecalc';
 import { withEffectiveSaleDueDates, type DueDateReceiptRef } from '@/lib/saleDueDateEdit';
@@ -36,6 +37,8 @@ export type SaleCadastralEditResult = {
   saleId: string;
   documentUpdateRequested: boolean;
   documentUpdateApplied: boolean;
+  /** Motivo de não marcar `needs_regenerar` (contrato em assinatura, histórico, revisão...). */
+  documentUpdateBlockedMessage?: string | null;
   signedContractPreserved: boolean;
   financeBefore: FinancePreservationFingerprint;
   financeAfter: FinancePreservationFingerprint;
@@ -441,14 +444,24 @@ export async function applySaleCadastralEdit(
   }
 
   let documentUpdateApplied = false;
-  if (
+  let documentUpdateBlockedMessage: string | null = null;
+  let documentUpdateAllowed = Boolean(
     currentContract
     && shouldRequestUnsignedContractDocumentUpdate({
       requestDocumentUpdate: Boolean(input.requestDocumentUpdate),
       contractStatus: currentContract.status,
       signatureStatus: currentContract.signature_status,
-    })
-  ) {
+    }),
+  );
+  if (documentUpdateAllowed && currentContract) {
+    // Documento enviado para assinatura fica congelado: a marca só vale para contrato regenerável.
+    const protection = await assessContractProtection(admin, String(currentContract.id));
+    if (!protection.eligible) {
+      documentUpdateAllowed = false;
+      documentUpdateBlockedMessage = CONTRACT_PROTECTION_MESSAGES[protection.reason].message;
+    }
+  }
+  if (documentUpdateAllowed && currentContract) {
     const { error: contractErr } = await admin
       .from('contracts')
       .update({ needs_regenerar: true })
@@ -521,6 +534,7 @@ export async function applySaleCadastralEdit(
     saleId: input.saleId,
     documentUpdateRequested: Boolean(input.requestDocumentUpdate),
     documentUpdateApplied,
+    documentUpdateBlockedMessage,
     signedContractPreserved,
     financeBefore,
     financeAfter,

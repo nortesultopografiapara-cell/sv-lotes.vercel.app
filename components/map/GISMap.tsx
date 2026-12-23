@@ -6442,6 +6442,7 @@ export default function GISMap({
                 }
                 let usedCadastralPath = false;
                 let cadastralDocumentUpdateApplied = false;
+                let cadastralDocumentUpdateBlockedMessage: string | null = null;
                 if (cadastral.intent === 'cadastral' || cadastral.intent === 'noop') {
                   usedCadastralPath = true;
                   const response = await fetch(
@@ -6494,6 +6495,10 @@ export default function GISMap({
                       );
                     }
                     cadastralDocumentUpdateApplied = Boolean(docPayload?.documentUpdateApplied);
+                    cadastralDocumentUpdateBlockedMessage =
+                      typeof docPayload?.documentUpdateBlockedMessage === 'string'
+                        ? docPayload.documentUpdateBlockedMessage
+                        : null;
                   }
                 } else {
                 const dueOnlyClass = classifyDueDateOnlyEdit({
@@ -6652,6 +6657,10 @@ export default function GISMap({
                     } else {
                       alert("Cadastro atualizado. Você pode regenerar o contrato depois em Contratos/mapa.");
                     }
+                  } else if (cadastralDocumentUpdateBlockedMessage) {
+                    alert(
+                      `Dados cadastrais atualizados. Financeiro e cronogramas SIGNAL/LOT preservados.\n\nO contrato não foi marcado para atualização: ${cadastralDocumentUpdateBlockedMessage}`,
+                    );
                   } else {
                     alert("Dados cadastrais atualizados. Financeiro e cronogramas SIGNAL/LOT preservados.");
                   }

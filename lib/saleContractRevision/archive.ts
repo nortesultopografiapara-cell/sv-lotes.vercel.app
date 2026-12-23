@@ -15,6 +15,7 @@ import {
   buildSignedSaleContractStoragePath,
   getSaleContractBucket,
 } from '@/lib/saleContractStorage';
+import { downloadContractStorageObject } from '@/lib/storage/contractStorageRead';
 
 export type ArchivedSignedPdf = {
   path: string;
@@ -49,10 +50,8 @@ export function buildArchivedSignedPdfPath(tenantId: string, contractId: string,
   return `contracts/sale-signed-archive/${tenantId}/${contractId}/${sha256}.pdf`;
 }
 
-async function downloadBytes(admin: SupabaseClient, bucket: string, path: string): Promise<Uint8Array | null> {
-  const { data, error } = await admin.storage.from(bucket).download(path);
-  if (error || !data) return null;
-  return new Uint8Array(await data.arrayBuffer());
+function downloadBytes(admin: SupabaseClient, bucket: string, path: string): Promise<Uint8Array | null> {
+  return downloadContractStorageObject(admin, { bucket, path });
 }
 
 /** Lê o PDF assinado do contrato (arquivo gravado; se ausente, monta pelo fluxo padrão) e grava a cópia imutável. */

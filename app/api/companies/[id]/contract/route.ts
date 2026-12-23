@@ -141,7 +141,7 @@ export async function GET(
       } catch (err) {
         const signedUrl = contractRecord.pdf_signed_url?.trim();
         if (signedUrl) {
-          const storedSigned = await fetchPdfBytesFromUrl(signedUrl);
+          const storedSigned = await fetchPdfBytesFromUrl(signedUrl, supabaseAdmin);
           if (storedSigned) {
             pdfBytes = storedSigned;
             source = 'pdf_signed_url';
@@ -229,7 +229,7 @@ export async function GET(
     let pageCount = 0;
     let clausesCount = 0;
 
-    const stored = await fetchStoredSaasContractPdf(contractRecord, contentVersion);
+    const stored = await fetchStoredSaasContractPdf(contractRecord, contentVersion, supabaseAdmin);
     if (stored) {
       pdfBytes = stored.bytes;
       source = stored.source;

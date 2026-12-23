@@ -213,7 +213,7 @@ export async function loadSignedSaleContractArtifact(
       });
       const storedSignedUrl = String(row.pdf_signed_url || '').trim();
       if (storedSignedUrl) {
-        const bytes = await fetchPdfBytesFromUrl(storedSignedUrl);
+        const bytes = await fetchPdfBytesFromUrl(storedSignedUrl, supabaseAdmin);
         if (bytes && bytes.byteLength >= 5) {
           return {
             bytes,
@@ -229,7 +229,7 @@ export async function loadSignedSaleContractArtifact(
 
   const storedSignedUrl = String(row.pdf_signed_url || '').trim();
   if (storedSignedUrl) {
-    const bytes = await fetchPdfBytesFromUrl(storedSignedUrl);
+    const bytes = await fetchPdfBytesFromUrl(storedSignedUrl, supabaseAdmin);
     if (bytes && bytes.byteLength >= 5) {
       return {
         bytes,

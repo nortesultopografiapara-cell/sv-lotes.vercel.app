@@ -28,7 +28,7 @@ function denied(error = PRIMARY_ADMIN_VERIFY_DENIED_MESSAGE, status = 401) {
 }
 
 function httpStatusForExecute(code: string): number {
-  if (code === 'already_signed') return 409;
+  if (code === 'already_signed' || code === 'completion_in_progress') return 409;
   if (code === 'persistence_failed') return 500;
   if (code === 'precondition' || code === 'unsupported_party' || code === 'not_found') {
     return 400;

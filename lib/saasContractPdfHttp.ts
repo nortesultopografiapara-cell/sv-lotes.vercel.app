@@ -2,7 +2,9 @@
  * HTTP helpers para servir PDF do contrato SaaS (download/inline).
  */
 
+import type { SupabaseClient } from '@supabase/supabase-js';
 import type { CompanyContractRow } from '@/lib/saasContractService';
+import { downloadContractStorageObject, parseProjectStorageUrl } from '@/lib/storage/contractStorageRead';
 import { storedPdfMatchesExpectedContentVersion } from '@/lib/saasContractPdfContentDetect';
 import { resolveStoredSaasContractContentVersion } from '@/lib/saasContractContent';
 
@@ -32,8 +34,20 @@ export function pdfBytesToLatinHeader(bytes: Uint8Array, max = 8): string {
   return Buffer.from(bytes.slice(0, max)).toString('latin1');
 }
 
-export async function fetchPdfBytesFromUrl(url: string): Promise<Uint8Array | null> {
+/**
+ * Com `admin`, URLs do Storage deste projeto são lidas pela service role: o PDF continua
+ * acessível depois que o link temporário vence ou que o arquivo deixa de ser público.
+ */
+export async function fetchPdfBytesFromUrl(
+  url: string,
+  admin?: SupabaseClient | null,
+): Promise<Uint8Array | null> {
   if (!url?.trim()) return null;
+  const ref = admin ? parseProjectStorageUrl(url) : null;
+  if (admin && ref) {
+    const stored = await downloadContractStorageObject(admin, ref);
+    if (stored && isPdfBytes(stored)) return stored;
+  }
   try {
     const res = await fetch(url, { cache: 'no-store' });
     if (!res.ok) return null;
@@ -53,6 +67,7 @@ export async function fetchPdfBytesFromUrl(url: string): Promise<Uint8Array | nu
 export async function fetchStoredSaasContractPdf(
   contract: CompanyContractRow | null | undefined,
   expectedContentVersion?: number,
+  admin?: SupabaseClient | null,
 ): Promise<{ bytes: Uint8Array; source: 'pdf_signed_url' | 'contract_url' } | null> {
   if (!contract) return null;
 
@@ -61,13 +76,13 @@ export async function fetchStoredSaasContractPdf(
 
   const signedUrl = contract.pdf_signed_url?.trim();
   if (signedUrl) {
-    const signed = await fetchPdfBytesFromUrl(signedUrl);
+    const signed = await fetchPdfBytesFromUrl(signedUrl, admin);
     if (signed) return { bytes: signed, source: 'pdf_signed_url' };
   }
 
   const draftUrl = contract.contract_url?.trim();
   if (draftUrl) {
-    const draft = await fetchPdfBytesFromUrl(draftUrl);
+    const draft = await fetchPdfBytesFromUrl(draftUrl, admin);
     if (draft && storedPdfMatchesExpectedContentVersion(draft, contentVersion)) {
       return { bytes: draft, source: 'contract_url' };
     }

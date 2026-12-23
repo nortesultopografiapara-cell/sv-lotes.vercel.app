@@ -25,6 +25,11 @@ import {
 } from '@/lib/saleContractSignatureStatus';
 import { isTerminationSaleSignature } from '@/lib/saleContractSignatureDocumentType';
 import {
+  isSaleSignatureCompletionInProgress,
+  SALE_SIGNATURE_COMPLETION_IN_PROGRESS_CODE,
+  saleSignatureErrorHttpStatus,
+} from '@/lib/saleContractSignatureErrors';
+import {
   loadSignedArtifactBySignature,
   readStoredSignedPdf,
   SUPERSEDED_VERSION_SIGNATURE_MESSAGE,
@@ -530,9 +535,16 @@ export async function POST(
         : err instanceof Error
           ? err.message
           : 'Falha ao assinar contrato.';
-    const status =
-      err instanceof SaleContractSignatureError && err.step === 'validation' ? 400 : 500;
+    const status = saleSignatureErrorHttpStatus(err);
     console.error('SALE_CONTRACT_SIGN_ERROR', { token: token.slice(0, 8), message });
-    return NextResponse.json({ error: message }, { status });
+    return NextResponse.json(
+      {
+        error: message,
+        ...(isSaleSignatureCompletionInProgress(err)
+          ? { code: SALE_SIGNATURE_COMPLETION_IN_PROGRESS_CODE }
+          : {}),
+      },
+      { status },
+    );
   }
 }

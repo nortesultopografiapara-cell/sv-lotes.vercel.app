@@ -27,6 +27,11 @@ import {
   type PartyStatusSnapshot,
 } from '@/lib/saleContractSignaturePartyStatus';
 import { saleSignaturePartyRoleLabel } from '@/lib/saleContractSignaturePartyTypes';
+import {
+  isSaleSignatureCompletionInProgress,
+  SALE_SIGNATURE_COMPLETION_IN_PROGRESS_CODE,
+  SALE_SIGNATURE_COMPLETION_IN_PROGRESS_MESSAGE,
+} from '@/lib/saleContractSignatureErrors';
 
 export const SELLER_SIGNATURE_AUTHORIZED_ACTION = 'SELLER_SIGNATURE_AUTHORIZED';
 export const SELLER_SIGNATURE_FAILED_ACTION = 'SELLER_SIGNATURE_AUTHORIZATION_FAILED';
@@ -139,7 +144,8 @@ export type VendorSignExecuteResult =
         | 'precondition'
         | 'unsupported_party'
         | 'missing_primary'
-        | 'persistence_failed';
+        | 'persistence_failed'
+        | 'completion_in_progress';
       kind?: 'vendor' | 'intervenient';
       requestedBy?: string;
       tenantId?: string;
@@ -346,6 +352,7 @@ export function vendorSignPreconditionMessage(input: {
 export function toPublicVendorSignError(result: VendorSignExecuteResult): {
   ok: false;
   error: string;
+  code?: string;
 } {
   if (!result.ok && result.code === 'already_signed') {
     return { ok: false, error: SELLER_SIGNATURE_ALREADY_SIGNED_MESSAGE };
@@ -367,6 +374,13 @@ export function toPublicVendorSignError(result: VendorSignExecuteResult): {
   }
   if (!result.ok && result.code === 'persistence_failed') {
     return { ok: false, error: result.message || 'Falha ao assinar como vendedor.' };
+  }
+  if (!result.ok && result.code === 'completion_in_progress') {
+    return {
+      ok: false,
+      error: SALE_SIGNATURE_COMPLETION_IN_PROGRESS_MESSAGE,
+      code: SALE_SIGNATURE_COMPLETION_IN_PROGRESS_CODE,
+    };
   }
   if (!result.ok && result.code === 'unsupported_party') {
     return { ok: false, error: 'Participante inválido para assinatura interna do vendedor.' };
@@ -856,7 +870,7 @@ export async function authorizeAndExecuteInternalVendorSign(
       verify,
       result: {
         ok: false,
-        code: 'persistence_failed',
+        code: isSaleSignatureCompletionInProgress(err) ? 'completion_in_progress' : 'persistence_failed',
         kind: target.kind,
         requestedBy: op.operatorId,
         tenantId,

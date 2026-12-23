@@ -22,6 +22,7 @@ import {
   buildPhysicalSaleContractStoragePath,
   getSaleContractBucket,
 } from '@/lib/saleContractStorage';
+import { downloadContractStorageObject } from '@/lib/storage/contractStorageRead';
 
 export const LF_ESTRELA_SIGNED_INSTRUMENT_PAGES = 10;
 export const LF_ESTRELA_STAMP_PAGE_NUMBERS = [2, 10] as const;
@@ -508,9 +509,11 @@ export async function loadLfEstrelaPhysicalPdfBytes(input: {
       bucket: string;
       pathKind: 'versioned' | 'legacy';
     } | null> => {
-      const { data, error } = await input.supabaseAdmin.storage.from(ready).download(storagePath);
-      if (error || !data) return null;
-      const bytes = new Uint8Array(await data.arrayBuffer());
+      const bytes = await downloadContractStorageObject(input.supabaseAdmin, {
+        bucket: ready,
+        path: storagePath,
+      });
+      if (!bytes) return null;
       if (!bytes.byteLength) {
         lookupTrace({
           physicalBaseFound: true,
