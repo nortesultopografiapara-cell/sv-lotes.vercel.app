@@ -24,6 +24,7 @@ import { SAAS_CONTRACT_CURRENT_VERSION_STATUSES, SAAS_CONTRACT_STATUS_AFTER_GENE
 import {
   SAAS_CONTRACT_CONTENT_VERSION,
 } from '@/lib/saasContractContent';
+import { SAAS_CONTRACTS_BUCKET } from '@/lib/storage/companyStorageBuckets';
 
 function isTestCompany(company: {
   is_test_company?: boolean | null;
@@ -64,7 +65,7 @@ export type CompanyContractRow = {
   archive_kind?: string | null;
 };
 
-const SAAS_CONTRACT_BUCKET = 'company-assets';
+const SAAS_CONTRACT_BUCKET = SAAS_CONTRACTS_BUCKET;
 
 function sanitizeContractFileName(contractNumber: string): string {
   return contractNumber.replace(/[^\w-]+/g, '_');
@@ -112,10 +113,6 @@ async function uploadContractPdf(
     );
   }
 
-  const { data: publicData } = supabaseAdmin.storage
-    .from(SAAS_CONTRACT_BUCKET)
-    .getPublicUrl(storagePath);
-
   const { data: signedData, error: signError } = await supabaseAdmin.storage
     .from(SAAS_CONTRACT_BUCKET)
     .createSignedUrl(storagePath, 60 * 60 * 24 * 365);
@@ -124,7 +121,7 @@ async function uploadContractPdf(
     console.warn('[SAAS_CONTRACT] signed url', signError.message);
   }
 
-  const contractPdfUrl = signedData?.signedUrl || publicData?.publicUrl || '';
+  const contractPdfUrl = signedData?.signedUrl || '';
   if (!contractPdfUrl) {
     throw new SaasContractStepError(
       'storage_upload',

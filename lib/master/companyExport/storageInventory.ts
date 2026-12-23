@@ -5,6 +5,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   COMPANY_EXPORT_STORAGE_SOURCES,
+  isAllowedExportBucket,
+  type CompanyExportAllowedBucket,
   type StorageFileCategory,
   type StorageSourceSpec,
 } from '@/lib/master/companyExport/storageRegistry';
@@ -72,6 +74,13 @@ function extractStoragePathFromUrl(raw: string, companyId: string): string | nul
     return rest;
   }
   return null;
+}
+
+/** Bucket escrito na URL do Storage, quando permitido; senão o bucket padrão da fonte. */
+function storageBucketFromUrl(raw: string, fallback: CompanyExportAllowedBucket): CompanyExportAllowedBucket {
+  const m = String(raw || '').trim().match(/\/storage\/v1\/object\/(?:public|sign)\/([^/?#]+)\//i);
+  if (m && isAllowedExportBucket(m[1])) return m[1] as CompanyExportAllowedBucket;
+  return fallback;
 }
 
 function pathBelongsToCompany(path: string, companyId: string): boolean {
@@ -182,11 +191,12 @@ export async function buildStorageInventory(
           parents,
         );
         const name = basename(path);
+        const bucket = storageBucketFromUrl(raw, src.bucket);
         pushItem(
           {
-            key: `${src.bucket}:${path}`,
+            key: `${bucket}:${path}`,
             sourceId: src.id,
-            bucket: src.bucket,
+            bucket,
             sourcePath: path,
             destinationPath: `${src.zipFolderTemplate}/${sanitizeFolderName(col)}_${name}`,
             category: src.category,
@@ -224,11 +234,12 @@ export async function buildStorageInventory(
             parents,
           );
           const name = basename(path);
+          const bucket = storageBucketFromUrl(raw, src.bucket);
           pushItem(
             {
-              key: `${src.bucket}:${path}`,
+              key: `${bucket}:${path}`,
               sourceId: src.id,
-              bucket: src.bucket,
+              bucket,
               sourcePath: path,
               destinationPath: `${src.zipFolderTemplate}/${name}`,
               category: src.category,

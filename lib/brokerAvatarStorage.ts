@@ -1,5 +1,6 @@
 /**
- * Upload/remoção da foto do corretor em company-assets.
+ * Upload/remoção da foto do corretor em company-public-assets.
+ * Fotos antigas em company-assets (privado) não são apagadas daqui.
  * Isolamento: primeiro segmento do path = tenant_id (policy existente).
  */
 

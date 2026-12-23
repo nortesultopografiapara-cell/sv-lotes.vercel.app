@@ -2,6 +2,7 @@
  * PDFs contratuais legados no bucket público `company-assets` (`contracts/**`).
  *
  * Cópia privada não destrutiva: os bytes encontrados são gravados em `sale-documents`
+ * (documentos das vendas) ou em `saas-contracts` (contratos administrativos do Master SaaS),
  * num caminho endereçado pelo SHA-256, conferidos e só então registrados.
  * Nada é regenerado, movido ou excluído; contratos, assinaturas e financeiro não mudam.
  * O hash prova apenas os bytes encontrados, não o conteúdo na data da assinatura.
@@ -9,10 +10,17 @@
 
 import { createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { SAAS_CONTRACTS_BUCKET } from '@/lib/storage/companyStorageBuckets';
 
 export const LEGACY_PUBLIC_SOURCE_BUCKET = 'company-assets';
 export const LEGACY_PUBLIC_SOURCE_PREFIX = 'contracts';
 export const LEGACY_PRIVATE_COPY_BUCKET = 'sale-documents';
+export const LEGACY_SAAS_COPY_BUCKET = SAAS_CONTRACTS_BUCKET;
+
+/** Contratos do Master SaaS não se misturam com os documentos das vendas das imobiliárias. */
+export function legacyCopyBucketForKind(kind: string): string {
+  return kind === 'saas' ? LEGACY_SAAS_COPY_BUCKET : LEGACY_PRIVATE_COPY_BUCKET;
+}
 export const LEGACY_COPIES_TABLE = 'legacy_public_document_copies';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -178,13 +186,13 @@ export type LegacyCopyOptions = {
 async function registeredCopy(admin: SupabaseClient, path: string, sha256: string) {
   const { data, error } = await admin
     .from(LEGACY_COPIES_TABLE)
-    .select('id, dest_path, dest_sha256')
+    .select('id, dest_bucket, dest_path, dest_sha256')
     .eq('source_bucket', LEGACY_PUBLIC_SOURCE_BUCKET)
     .eq('source_path', path)
     .eq('source_sha256', sha256)
     .maybeSingle();
   if (error) throw new Error(`Registro de cópias indisponível: ${error.message}`);
-  return data as { id: string; dest_path: string; dest_sha256: string } | null;
+  return data as { id: string; dest_bucket: string; dest_path: string; dest_sha256: string } | null;
 }
 
 export async function copyLegacyPublicDocument(
@@ -199,11 +207,12 @@ export async function copyLegacyPublicDocument(
   if (!source || source.byteLength === 0) return { path, outcome: 'ORIGEM_INDISPONIVEL' };
   const sha256 = sha256Hex(source);
   const destPath = buildLegacyCopyPath(parts, sha256);
+  const destBucket = legacyCopyBucketForKind(parts.kind);
   const base = { path, sha256, size: source.byteLength, destPath };
 
   const already = await registeredCopy(admin, path, sha256);
   if (already) {
-    const stored = await downloadBytes(admin, LEGACY_PRIVATE_COPY_BUCKET, already.dest_path);
+    const stored = await downloadBytes(admin, already.dest_bucket, already.dest_path);
     if (!stored || sha256Hex(stored) !== sha256) {
       return { ...base, outcome: 'FALHA_VERIFICACAO', message: 'Cópia registrada ausente ou divergente.' };
     }
@@ -215,10 +224,10 @@ export async function copyLegacyPublicDocument(
 
   let resumed = false;
   const { error: uploadError } = await admin.storage
-    .from(LEGACY_PRIVATE_COPY_BUCKET)
+    .from(destBucket)
     .upload(destPath, Buffer.from(source), { contentType: 'application/pdf', upsert: false });
   if (uploadError) {
-    const existing = await downloadBytes(admin, LEGACY_PRIVATE_COPY_BUCKET, destPath);
+    const existing = await downloadBytes(admin, destBucket, destPath);
     if (!existing) return { ...base, outcome: 'FALHA_REGISTRO', linkStatus: link.status, message: uploadError.message };
     if (sha256Hex(existing) !== sha256) {
       return { ...base, outcome: 'CONFLITO_DESTINO', linkStatus: link.status, message: 'Destino já existe com outro conteúdo; nada foi sobrescrito.' };
@@ -230,7 +239,7 @@ export async function copyLegacyPublicDocument(
     throw new Error('INTERRUPCAO_SIMULADA');
   }
 
-  const stored = await downloadBytes(admin, LEGACY_PRIVATE_COPY_BUCKET, destPath);
+  const stored = await downloadBytes(admin, destBucket, destPath);
   if (!stored || sha256Hex(stored) !== sha256) {
     return { ...base, outcome: 'FALHA_VERIFICACAO', linkStatus: link.status, message: 'Hash de destino diferente do hash de origem.' };
   }
@@ -242,7 +251,7 @@ export async function copyLegacyPublicDocument(
     source_kind: parts.kind,
     source_size: source.byteLength,
     source_sha256: sha256,
-    dest_bucket: LEGACY_PRIVATE_COPY_BUCKET,
+    dest_bucket: destBucket,
     dest_path: destPath,
     dest_sha256: sha256Hex(stored),
     link_status: link.status,

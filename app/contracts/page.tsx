@@ -38,6 +38,7 @@ import {
 import { RegenerateContractModal } from "@/components/contracts/RegenerateContractModal";
 import { canShowMobileVendorSignAction } from "@/lib/saleContractBilateralSignature";
 import { openWhatsApp } from "@/lib/whatsapp/clickToChat";
+import { withPublicCompanyAssetImages } from "@/lib/storage/companyStorageBuckets";
 import { isPartnerPanelAdmin } from "@/lib/partnerPanelAdmin";
 import { isOwnerRole } from "@/lib/rolePermissions";
 import { blockOwnerWriteOnClient } from "@/lib/ownerWriteGuard";
@@ -1247,7 +1248,7 @@ export default function ContractsPage() {
       const pdfFilename = `contrato_${ver.contract_number || "versao"}_v${ver.version ?? 1}.pdf`;
       if (isLfEstrelaCustomHtml(ver.generated_html)) {
         const generated = await generateLfEstrelaPhysicalPdfBlob({
-          html: ver.generated_html,
+          html: withPublicCompanyAssetImages(ver.generated_html),
           filename: pdfFilename,
           contractNumber: ver.contract_number,
           tenant: tenantData || {},
@@ -1257,7 +1258,7 @@ export default function ContractsPage() {
       }
       const { default: html2pdf } = await import("html2pdf.js");
       const element = document.createElement("div");
-      element.innerHTML = ver.generated_html;
+      element.innerHTML = withPublicCompanyAssetImages(ver.generated_html);
       prepareContractHtmlElementForPagination(element);
       assertContractElementReadyForHtml2PdfCapture(element);
       const htmlLooksRecanto = String(ver.generated_html || '').includes(

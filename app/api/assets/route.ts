@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { isPublicCompanyImagePath } from '@/lib/storage/publicAssetPath';
+import { COMPANY_ASSETS_BUCKET, COMPANY_PUBLIC_ASSETS_BUCKET } from '@/lib/storage/companyStorageBuckets';
 
 // Serves private Supabase Storage files
 export async function GET(req: NextRequest) {
@@ -30,9 +31,12 @@ export async function GET(req: NextRequest) {
   const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
   const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey);
 
-  const { data, error } = await supabaseAdmin.storage
-    .from('company-assets')
+  let { data, error } = await supabaseAdmin.storage
+    .from(COMPANY_PUBLIC_ASSETS_BUCKET)
     .download(path);
+  if (error || !data) {
+    ({ data, error } = await supabaseAdmin.storage.from(COMPANY_ASSETS_BUCKET).download(path));
+  }
 
   if (error || !data) {
     return new NextResponse('File not found', { status: 404 });

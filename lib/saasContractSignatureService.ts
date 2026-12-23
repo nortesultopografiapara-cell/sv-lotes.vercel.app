@@ -42,8 +42,9 @@ import {
   readProviderEvidenceFromRow,
 } from '@/lib/signatureEvidence';
 import { logSignatureEvent } from '@/lib/signatureEventService';
+import { SAAS_CONTRACTS_BUCKET } from '@/lib/storage/companyStorageBuckets';
 
-const SAAS_CONTRACT_BUCKET = 'company-assets';
+const SAAS_CONTRACT_BUCKET = SAAS_CONTRACTS_BUCKET;
 const SIGNATURE_EXPIRY_DAYS = 30;
 
 /** Logs de diagnóstico /sign/[token] — ativar com SAAS_SIGN_PUBLIC_DEBUG=1 no ambiente. */
@@ -433,19 +434,28 @@ async function uploadSignedContractPdf(
   const storagePath = buildSignedPdfStoragePath(companyId, contractNumber, version);
   const fileBody = Buffer.from(pdfBytes);
 
+  // PDF assinado nunca é sobrescrito: se a versão já foi gravada, mantém o arquivo existente.
   const { error: uploadError } = await supabaseAdmin.storage
     .from(SAAS_CONTRACT_BUCKET)
     .upload(storagePath, fileBody, {
       contentType: 'application/pdf',
-      upsert: true,
+      upsert: false,
       cacheControl: '3600',
     });
 
   if (uploadError) {
-    throw new SaasContractStepError(
-      'storage_upload',
-      `Falha ao enviar PDF assinado: ${uploadError.message}`,
+    const alreadyStored = /already exists|duplicate|409/i.test(
+      `${uploadError.message} ${(uploadError as { statusCode?: string }).statusCode ?? ''}`,
     );
+    if (!alreadyStored) {
+      throw new SaasContractStepError(
+        'storage_upload',
+        `Falha ao enviar PDF assinado: ${uploadError.message}`,
+      );
+    }
+    console.warn('[SAAS_CONTRACT_SIGN] PDF assinado já gravado; mantido sem sobrescrever', {
+      path: storagePath,
+    });
   }
 
   const { data: signedData, error: signError } = await supabaseAdmin.storage
@@ -456,11 +466,7 @@ async function uploadSignedContractPdf(
     console.warn('[SAAS_CONTRACT_SIGN] signed url', signError.message);
   }
 
-  const { data: publicData } = supabaseAdmin.storage
-    .from(SAAS_CONTRACT_BUCKET)
-    .getPublicUrl(storagePath);
-
-  const url = signedData?.signedUrl || publicData?.publicUrl || '';
+  const url = signedData?.signedUrl || '';
   if (!url) {
     throw new SaasContractStepError(
       'storage_upload',
