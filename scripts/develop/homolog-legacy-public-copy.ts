@@ -21,6 +21,7 @@ import {
   LEGACY_COPIES_TABLE,
   LEGACY_PRIVATE_COPY_BUCKET,
   LEGACY_PUBLIC_SOURCE_BUCKET,
+  LEGACY_SAAS_COPY_BUCKET,
   buildLegacyCopyPath,
   copyLegacyPublicDocuments,
   parseLegacySourcePath,
@@ -60,7 +61,7 @@ async function upload(client: SupabaseClient, bucket: string, p: string, bytes: 
 async function registryRows(paths: string[]) {
   const { data, error } = await admin
     .from(LEGACY_COPIES_TABLE)
-    .select('source_path, source_sha256, dest_path, dest_sha256, owner_folder, link_status')
+    .select('source_path, source_kind, source_sha256, dest_bucket, dest_path, dest_sha256, owner_folder, link_status')
     .in('source_path', paths);
   if (error) throw new Error(error.message);
   return data || [];
@@ -73,17 +74,19 @@ async function main() {
   const bytesA = syntheticPdf('A');
   const bytesB = syntheticPdf('B');
   const bytesC = syntheticPdf('C');
+  const bytesS = syntheticPdf('S');
   const src = {
     a1: `contracts/sale-signed/${ownerA}/HOMOLOG_LEGADO_${run}_A1.pdf`,
     a2: `contracts/sale-physical/${ownerA}/HOMOLOG_LEGADO_${run}_A2.pdf`,
     b1: `contracts/sale-signed/${ownerB}/HOMOLOG_LEGADO_${run}_B1.pdf`,
     c1: `contracts/saas/${ownerB}/HOMOLOG_LEGADO_${run}_C1.pdf`,
+    s1: `contracts/saas/${ownerA}/HOMOLOG_LEGADO_${run}_S1.pdf`,
     x1: `contracts/sale-signed/sem-uuid-${run}/HOMOLOG_LEGADO_${run}_X1.pdf`,
   };
   const all = Object.values(src);
 
   for (const [key, p] of Object.entries(src)) {
-    const bytes = key === 'b1' ? bytesB : key === 'c1' ? bytesC : bytesA;
+    const bytes = key === 'b1' ? bytesB : key === 'c1' ? bytesC : key === 's1' ? bytesS : bytesA;
     const { error } = await upload(admin, LEGACY_PUBLIC_SOURCE_BUCKET, p, bytes);
     if (error) throw new Error(`Falha ao preparar ${key}: ${error.message}`);
   }
@@ -96,7 +99,7 @@ async function main() {
   // 2. Conflito: destino previsto de C1 ocupado por outro conteúdo.
   const c1Path = buildLegacyCopyPath(parseLegacySourcePath(src.c1)!, sha256Hex(bytesC));
   const intruder = syntheticPdf('INTRUSO');
-  await upload(admin, LEGACY_PRIVATE_COPY_BUCKET, c1Path, intruder);
+  await upload(admin, LEGACY_SAAS_COPY_BUCKET, c1Path, intruder);
 
   // 3. Interrupção depois do upload de A1, antes do registro.
   let interrupted = false;
@@ -114,17 +117,17 @@ async function main() {
   const first = await copyLegacyPublicDocuments(admin, { runId: randomUUID(), actor: 'homolog', paths: all });
   const byPath = new Map(first.results.map((r) => [r.path, r]));
   check('retomada_apos_interrupcao', byPath.get(src.a1)?.outcome === 'RETOMADO');
-  check('copia_a2_b1_x1', [src.a2, src.b1, src.x1].every((p) => byPath.get(p)?.outcome === 'COPIADO'));
+  check('copia_a2_b1_s1_x1', [src.a2, src.b1, src.s1, src.x1].every((p) => byPath.get(p)?.outcome === 'COPIADO'));
   check('conflito_sem_sobrescrita', byPath.get(src.c1)?.outcome === 'CONFLITO_DESTINO');
-  const occupied = await admin.storage.from(LEGACY_PRIVATE_COPY_BUCKET).download(c1Path);
+  const occupied = await admin.storage.from(LEGACY_SAAS_COPY_BUCKET).download(c1Path);
   check('destino_ocupado_preservado', !occupied.error && occupied.data != null
     && sha256Hex(new Uint8Array(await occupied.data.arrayBuffer())) === sha256Hex(intruder));
 
   // 5. Hash origem = destino, isolamento por pasta do dono.
   const rows = await registryRows(all);
-  let hashesOk = rows.length === 4;
+  let hashesOk = rows.length === 5;
   for (const row of rows) {
-    const d = await admin.storage.from(LEGACY_PRIVATE_COPY_BUCKET).download(row.dest_path);
+    const d = await admin.storage.from(row.dest_bucket).download(row.dest_path);
     const h = d.data ? sha256Hex(new Uint8Array(await d.data.arrayBuffer())) : '';
     hashesOk = hashesOk && h === row.source_sha256 && row.dest_sha256 === row.source_sha256;
   }
@@ -135,12 +138,21 @@ async function main() {
     return r.owner_folder === expected && r.dest_path.startsWith(`${expected}/contracts/legacy-public/`);
   });
   check('isolamento_por_empresa', folderOk);
+  check('saas_separado_das_vendas', rows.every((r) =>
+    r.source_kind === 'saas' ? r.dest_bucket === LEGACY_SAAS_COPY_BUCKET : r.dest_bucket === LEGACY_PRIVATE_COPY_BUCKET));
+  const mixed = await admin.from(LEGACY_COPIES_TABLE).insert({
+    owner_folder: ownerA, source_bucket: LEGACY_PUBLIC_SOURCE_BUCKET, source_path: `contracts/saas/${ownerA}/MISTURA_${run}.pdf`,
+    source_kind: 'saas', source_size: 1, source_sha256: sha256Hex(bytesS), dest_bucket: LEGACY_PRIVATE_COPY_BUCKET,
+    dest_path: `${ownerA}/contracts/legacy-public/saas/MISTURA_${run}.pdf`, dest_sha256: sha256Hex(bytesS),
+    link_status: 'SEM_VINCULO', run_id: 'homolog', copied_by: 'homolog',
+  });
+  check('banco_recusa_saas_em_sale_documents', Boolean(mixed.error), mixed.error?.message);
   check('bytes_iguais_caminhos_distintos', new Set(rows.filter((r) => r.source_sha256 === sha256Hex(bytesA)).map((r) => r.dest_path)).size === 3,
     'A1, A2 e X1 mantêm cópias próprias por origem');
 
   // 6. Reexecução idempotente.
-  const again = await copyLegacyPublicDocuments(admin, { runId: randomUUID(), actor: 'homolog', paths: [src.a1, src.a2, src.b1, src.x1] });
-  check('reexecucao_sem_duplicidade', again.results.every((r) => r.outcome === 'JA_COPIADO') && (await registryRows(all)).length === 4);
+  const again = await copyLegacyPublicDocuments(admin, { runId: randomUUID(), actor: 'homolog', paths: [src.a1, src.a2, src.b1, src.s1, src.x1] });
+  check('reexecucao_sem_duplicidade', again.results.every((r) => r.outcome === 'JA_COPIADO') && (await registryRows(all)).length === 5);
 
   // 7. Imutabilidade (service role).
   const overwrite = await upload(admin, LEGACY_PRIVATE_COPY_BUCKET, a1Dest, syntheticPdf('SOBRESCRITA'), true);
@@ -227,7 +239,7 @@ async function main() {
     falhas: failed.map((c) => c.id),
     checks,
     residuo_sintetico: {
-      bucket: LEGACY_PRIVATE_COPY_BUCKET,
+      buckets: [LEGACY_PRIVATE_COPY_BUCKET, LEGACY_SAAS_COPY_BUCKET],
       pastas: [ownerA, ownerB, '00000000-0000-0000-0000-000000000000'].map((o) => `${o}/contracts/legacy-public/`),
       origem: `HOMOLOG_LEGADO_${run}_*`,
     },

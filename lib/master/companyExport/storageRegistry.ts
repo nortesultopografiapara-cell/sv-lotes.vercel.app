@@ -5,6 +5,8 @@
 
 export const COMPANY_EXPORT_ALLOWED_BUCKETS = [
   'company-assets',
+  'company-public-assets',
+  'saas-contracts',
   'sale-documents',
   'legacy-contracts',
   'company-exports',

@@ -1,10 +1,12 @@
 /**
  * Foto do corretor — helpers puros (sem migration).
- * Bucket: company-assets, path {tenantId}/brokers/{brokerId}/avatar-{ts}.{ext}
+ * Bucket: company-public-assets, path {tenantId}/brokers/{brokerId}/avatar-{ts}.{ext}
  * Persiste URL pública em brokers.avatar_url (nunca base64).
  */
 
-export const BROKER_AVATAR_BUCKET = 'company-assets';
+import { COMPANY_PUBLIC_ASSETS_BUCKET } from '@/lib/storage/companyStorageBuckets';
+
+export const BROKER_AVATAR_BUCKET = COMPANY_PUBLIC_ASSETS_BUCKET;
 export const BROKER_AVATAR_MAX_BYTES = 2 * 1024 * 1024;
 
 export const BROKER_AVATAR_MIME_TO_EXT: Record<string, string> = {
@@ -98,7 +100,7 @@ export function extractCompanyAssetsObjectPath(raw?: string | null): string | nu
     return s.replace(/^\/+/, '').split('?')[0];
   }
   const m = s.match(
-    /\/storage\/v1\/object\/(?:public|sign)\/company-assets\/(.+?)(?:\?|$)/i,
+    /\/storage\/v1\/object\/(?:public|sign)\/company-(?:public-)?assets\/(.+?)(?:\?|$)/i,
   );
   if (m) return decodeURIComponent(m[1]);
   return null;

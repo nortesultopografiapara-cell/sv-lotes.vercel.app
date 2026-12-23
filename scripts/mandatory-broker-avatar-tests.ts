@@ -64,7 +64,7 @@ function testPathIsolationAndCacheBust() {
   assert.equal(objectPath, `${tenantA}/brokers/${brokerId}/avatar-1700000000000.jpg`);
   ok(pathBelongsToBrokerAvatar(objectPath, tenantA, brokerId), 'path do tenant A');
   ok(!pathBelongsToBrokerAvatar(objectPath, tenantB, brokerId), 'tenant B não reivindica path A');
-  assert.equal(BROKER_AVATAR_BUCKET, 'company-assets');
+  assert.equal(BROKER_AVATAR_BUCKET, 'company-public-assets');
   assert.equal(brokerAvatarFolder(tenantA, brokerId).startsWith(`${tenantA}/`), true);
   const url = withAvatarCacheBust(
     `https://hoynysmynxncdlptuzub.supabase.co/storage/v1/object/public/company-assets/${objectPath}`,

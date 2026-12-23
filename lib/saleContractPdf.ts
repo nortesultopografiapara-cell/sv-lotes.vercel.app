@@ -27,6 +27,7 @@ import {
   CONTRACT_PDF_MARGIN_MM,
 } from '@/lib/contractPaginationEngine';
 import { isPdfBytes } from '@/lib/saasContractPdfHttp';
+import { withPublicCompanyAssetImages } from '@/lib/storage/companyStorageBuckets';
 import {
   isLfEstrelaCustomHtml,
   prepareLfEstrelaGisFinalHtml,
@@ -251,7 +252,7 @@ export async function buildSaleContractPdfFromHtml(
   options?: BuildSaleContractPdfFromHtmlOptions,
 ): Promise<Uint8Array> {
   const documentHtml = wrapSaleContractHtmlDocument(
-    htmlFragment,
+    withPublicCompanyAssetImages(htmlFragment),
     `Contrato ${chrome.contractNumber}`,
   );
   const { headerTemplate, footerTemplate } =

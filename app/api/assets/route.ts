@@ -4,6 +4,7 @@ import { isServerPlatformAdminRole } from '@/lib/security/platformAdminRole';
 import { privilegedProfileStatusDecision } from '@/lib/security/privilegedCallerStatus';
 import { serviceClientGate } from '@/lib/security/supabaseProjectGuard';
 import { isPublicCompanyImagePath } from '@/lib/storage/publicAssetPath';
+import { COMPANY_ASSETS_BUCKET, COMPANY_PUBLIC_ASSETS_BUCKET } from '@/lib/storage/companyStorageBuckets';
 import { getRequestAuthUser } from '@/lib/supabase/server';
 
 // Serves private Supabase Storage files
@@ -52,9 +53,12 @@ export async function GET(req: NextRequest) {
     return new NextResponse('Permissão negada.', { status: 403 });
   }
 
-  const { data, error } = await supabaseAdmin.storage
-    .from('company-assets')
+  let { data, error } = await supabaseAdmin.storage
+    .from(COMPANY_PUBLIC_ASSETS_BUCKET)
     .download(path);
+  if (error || !data) {
+    ({ data, error } = await supabaseAdmin.storage.from(COMPANY_ASSETS_BUCKET).download(path));
+  }
 
   if (error || !data) {
     return new NextResponse('File not found', { status: 404 });

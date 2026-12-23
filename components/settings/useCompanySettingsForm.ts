@@ -19,6 +19,7 @@ import {
 } from '@/lib/contractSecondVendor';
 import { DEMO_SENSITIVE_SETTINGS_MESSAGE, isDemoProfile } from '@/lib/demoRestrictions';
 import { formatCpfCnpj } from '@/lib/inputMasks';
+import { COMPANY_PUBLIC_ASSETS_BUCKET } from '@/lib/storage/companyStorageBuckets';
 
 const PLATFORM_ADMIN_ROLES = ['SUPER_ADMIN', 'MASTER-ADMIN', 'MASTER_ADMIN'];
 
@@ -211,7 +212,7 @@ export function useCompanySettingsForm({
       const filePath = `${tenantPath}/${fileName}`;
 
       const { error: uploadError } = await supabase.storage
-        .from('company-assets')
+        .from(COMPANY_PUBLIC_ASSETS_BUCKET)
         .upload(filePath, file, { upsert: true, cacheControl: '3600' });
 
       if (uploadError) {
@@ -220,7 +221,7 @@ export function useCompanySettingsForm({
         return null;
       }
 
-      const { data } = supabase.storage.from('company-assets').getPublicUrl(filePath);
+      const { data } = supabase.storage.from(COMPANY_PUBLIC_ASSETS_BUCKET).getPublicUrl(filePath);
       return data.publicUrl;
     },
     [user, company?.id, readOnlyDemo],
