@@ -212,6 +212,35 @@ async function main(): Promise<void> {
   const production = await validateSupabaseProject(configured('production', PRODUCTION_PROJECT_REF), async () => 'accepted');
   assert('production configurada', production.ok && production.publicRef === PRODUCTION_PROJECT_REF);
 
+  // Production usa chaves novas, que não trazem o projeto: efeito externo real continua aberto.
+  const productionOpaque = configured('production', PRODUCTION_PROJECT_REF, {
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_fixture_public',
+    SUPABASE_SERVICE_ROLE_KEY: 'sb_secret_fixture_server',
+  });
+  assert('production com chave nova libera efeito externo', isExecutionEnvironmentBlockingRealOutbound(productionOpaque) === false);
+  assert(
+    'production com chave nova trocada de papel bloqueia',
+    isExecutionEnvironmentBlockingRealOutbound({
+      ...productionOpaque,
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: 'sb_secret_fixture_server',
+    }) === true,
+  );
+  assert(
+    'production com chave nova do develop bloqueia',
+    isExecutionEnvironmentBlockingRealOutbound({
+      ...productionOpaque,
+      SUPABASE_SERVICE_ROLE_KEY: `sb_secret_${DEVELOP_PROJECT_REF}_x`,
+    }) === true,
+  );
+  assert(
+    'preview com chave nova de production bloqueia',
+    isExecutionEnvironmentBlockingRealOutbound({ ...productionOpaque, VERCEL_ENV: 'preview' }) === true,
+  );
+  assert(
+    'production com URL do develop bloqueia',
+    isExecutionEnvironmentBlockingRealOutbound({ ...productionOpaque, NEXT_PUBLIC_SUPABASE_URL: host(DEVELOP_PROJECT_REF) }) === true,
+  );
+
   resetSupabaseProjectGuardForTests();
   let probes = 0;
   const crossedPreview = await validateSupabaseProject(

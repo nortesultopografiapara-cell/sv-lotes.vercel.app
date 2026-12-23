@@ -10,6 +10,9 @@
  */
 
 import fs from 'node:fs';
+import { applyFixtureProductionOutboundEnv } from './fakes/productionOutboundEnv';
+
+applyFixtureProductionOutboundEnv();
 import path from 'node:path';
 import {
   cancelInterCobranca,

@@ -90,7 +90,7 @@ function testApiContracts() {
   assert(!exists('app/api/master/operations/route.ts'), 'sem rota paralela');
 
   const listApi = read('app/api/master/topography/operations/route.ts');
-  assert(listApi.includes('assertSuperAdmin'), '7. API bloqueia não SUPER_ADMIN (list)');
+  assert(listApi.includes('authorizePlatformAdminRequest('), '7. API bloqueia não SUPER_ADMIN (list)');
   assert(listApi.includes('export async function GET'), '9. GET listagem');
   assert(listApi.includes('export async function POST'), '8. POST criação');
   assert(listApi.includes('validateTopographyOperationInput'), '8. POST valida');
@@ -100,7 +100,7 @@ function testApiContracts() {
   assert(listApi.includes('priority'), 'filtro prioridade');
 
   const idApi = read('app/api/master/topography/operations/[id]/route.ts');
-  assert(idApi.includes('assertSuperAdmin'), '7. API bloqueia não SUPER_ADMIN (id)');
+  assert(idApi.includes('authorizePlatformAdminRequest('), '7. API bloqueia não SUPER_ADMIN (id)');
   assert(idApi.includes('export async function GET'), '10. GET detalhe');
   assert(idApi.includes('export async function PATCH'), '11. PATCH atualização');
   assert(idApi.includes('patchOnly'), '12. patchOnly archive/status');

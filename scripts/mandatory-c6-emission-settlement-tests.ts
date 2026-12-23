@@ -3,6 +3,9 @@
  * npx tsx scripts/mandatory-c6-emission-settlement-tests.ts
  */
 import fs from 'node:fs';
+import { applyFixtureProductionOutboundEnv } from './fakes/productionOutboundEnv';
+
+applyFixtureProductionOutboundEnv();
 import path from 'node:path';
 import { C6BoletoTransportError } from '../lib/banking/c6/c6BoletoClient';
 import { C6EmissionNotHomologatedError } from '../lib/banking/c6/c6EmitGuard';

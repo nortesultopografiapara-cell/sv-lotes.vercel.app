@@ -86,13 +86,12 @@ function makeRoleClient(role: string | null) {
         select() {
           return {
             eq(_col: string, id: string) {
-              return {
-                single: async () => {
-                  if (!id) return { data: null, error: { message: 'missing' } };
-                  if (role == null) return { data: null, error: { message: 'not found' } };
-                  return { data: { role }, error: null };
-                },
+              const lookup = async () => {
+                if (!id) return { data: null, error: { message: 'missing' } };
+                if (role == null) return { data: null, error: { message: 'not found' } };
+                return { data: { role, status: 'ACTIVE' }, error: null };
               };
+              return { single: lookup, maybeSingle: lookup };
             },
           };
         },
@@ -127,9 +126,8 @@ async function testAuthMatrix(): Promise<void> {
           return {
             eq(_col: string, id: string) {
               lookedUp.push(id);
-              return {
-                single: async () => ({ data: { role: 'SUPER_ADMIN' }, error: null }),
-              };
+              const lookup = async () => ({ data: { role: 'SUPER_ADMIN', status: 'ACTIVE' }, error: null });
+              return { single: lookup, maybeSingle: lookup };
             },
           };
         },

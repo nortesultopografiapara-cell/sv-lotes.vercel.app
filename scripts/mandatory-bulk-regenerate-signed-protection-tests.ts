@@ -53,7 +53,7 @@ function baseTables(contracts: Row[], extra: Partial<Record<string, Row[]>> = {}
     contract_signature_parties: [],
     sale_contract_revisions: [],
     users: [
-      { id: 'sa', role: 'SUPER_ADMIN' },
+      { id: 'sa', role: 'SUPER_ADMIN', status: 'ACTIVE' },
       { id: 'owner', role: 'OWNER' },
       { id: 'admin', role: 'ADMIN' },
     ],

@@ -197,13 +197,13 @@ function testServiceAndApiContracts() {
   assert(/^EQP-\d{4}-\d{4}$/.test('EQP-2026-0001'), 'formato EQP');
 
   const listApi = read('app/api/master/topography/equipment/route.ts');
-  assert(listApi.includes('assertSuperAdmin'), 'GET/POST assertSuperAdmin');
+  assert(listApi.includes('authorizePlatformAdminRequest('), 'GET/POST assertSuperAdmin');
   assert(listApi.includes('validateTopographyEquipmentInput'), 'POST valida');
   assert(listApi.includes('export async function GET'), 'GET');
   assert(listApi.includes('export async function POST'), 'POST');
 
   const idApi = read('app/api/master/topography/equipment/[id]/route.ts');
-  assert(idApi.includes('assertSuperAdmin'), 'id assertSuperAdmin');
+  assert(idApi.includes('authorizePlatformAdminRequest('), 'id assertSuperAdmin');
   assert(idApi.includes('export async function GET'), 'GET id');
   assert(idApi.includes('export async function PATCH'), 'PATCH');
   assert(idApi.includes('is_archived'), 'archive/restore via PATCH');

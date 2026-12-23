@@ -181,7 +181,7 @@ function testBlankCreateAndHardDelete() {
 
   const idApi = read('app/api/master/topography/quotes/[id]/route.ts');
   assert(idApi.includes('export async function DELETE'), 'DELETE endpoint');
-  assert(idApi.includes('assertSuperAdmin'), 'DELETE exige SUPER_ADMIN');
+  assert(idApi.includes('authorizePlatformAdminRequest('), 'DELETE exige SUPER_ADMIN');
   assert(idApi.includes('deleteTopographyQuotePermanently'), 'DELETE chama service');
   assert(idApi.includes('TOPOGRAPHY_QUOTE_DELETED'), 'auditoria exclusão');
 
@@ -220,7 +220,7 @@ function testConversionAndGuards() {
     'app/api/master/topography/quotes/[id]/route.ts',
     'app/api/master/topography/quotes/[id]/archive/route.ts',
   ]) {
-    assert(read(rel).includes('assertSuperAdmin'), `${rel} guard`);
+    assert(read(rel).includes('authorizePlatformAdminRequest('), `${rel} guard`);
   }
 }
 

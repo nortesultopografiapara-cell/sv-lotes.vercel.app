@@ -187,7 +187,7 @@ function testApisGuard() {
     ['archive', archive],
     ['restore', restore],
   ] as const) {
-    assert(src.includes('assertSuperAdmin'), `${name} exige SUPER_ADMIN`);
+    assert(src.includes('authorizePlatformAdminRequest('), `${name} exige SUPER_ADMIN`);
     assert(!src.includes('DELETE'), `${name} sem exclusão física`);
   }
   assert(archive.includes('archiveTopographyProject'), 'archive soft');

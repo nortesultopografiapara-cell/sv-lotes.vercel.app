@@ -134,7 +134,7 @@ function testPdfAndShareContracts() {
   assert(exists('components/master/topography/operations/OperationShareModal.tsx'), 'share modal');
 
   const pdfApi = read('app/api/master/topography/operations/[id]/pdf/route.ts');
-  assert(pdfApi.includes('assertSuperAdmin'), '17. PDF bloqueia não admin');
+  assert(pdfApi.includes('authorizePlatformAdminRequest('), '17. PDF bloqueia não admin');
   assert(pdfApi.includes('application/pdf'), '10. content-type');
   assert(pdfApi.includes('Content-Disposition'), '11. filename header');
   assert(pdfApi.includes('buildOperationPdfBytes'), '9. gera bytes');

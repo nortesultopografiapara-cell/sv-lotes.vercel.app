@@ -3,6 +3,9 @@
  * npm run test:inter-fase-b
  */
 import fs from 'fs';
+import { applyFixtureProductionOutboundEnv } from './fakes/productionOutboundEnv';
+
+applyFixtureProductionOutboundEnv();
 import path from 'path';
 import https from 'node:https';
 import {

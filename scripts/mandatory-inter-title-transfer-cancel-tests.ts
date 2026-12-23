@@ -6,6 +6,9 @@
  * npx tsx scripts/mandatory-inter-title-transfer-cancel-tests.ts
  */
 import fs from 'node:fs';
+import { applyFixtureProductionOutboundEnv } from './fakes/productionOutboundEnv';
+
+applyFixtureProductionOutboundEnv();
 import path from 'node:path';
 import { cancelInterInstallmentCharge, diagnoseIsolatedInterCancel } from '../lib/banking/inter/interSaleChargeService';
 import {
@@ -489,53 +492,68 @@ async function testDiagnoseIsolatedAReceber() {
     getSituacoes: ['A_RECEBER', 'A_RECEBER', 'A_RECEBER'],
     cancelStatus: 202,
   });
-  const prev = process.env.VERCEL_ENV;
-  process.env.VERCEL_ENV = 'preview';
+  // Preview/Develop não faz chamada externa real (lib/homolog/executionEnvironment): o diagnóstico
+  // isolado é recusado antes de qualquer POST/GET no Inter e sem escrita local.
+  const restore = useDevelopPreviewEnv();
   try {
-    const diag = await diagnoseIsolatedInterCancel(makeMockAdmin(state) as never, {
-      companyId: 'co-1',
-      chargeId: 'bc-iso',
-      fetchFn,
-      secretsLoader: fakeSecretsLoader as never,
-      poll: { maxAttempts: 2, initialDelayMs: 0, maxDelayMs: 0, sleepFn: async () => {} },
-    });
-    assert(diag.ok === false, 'A_RECEBER não é sucesso');
-    assert(diag.remoteConfirmed === false, 'sem confirmação remota');
-    assert(diag.markedLocalCancelled === false, 'não marcou local');
-    assert(diag.executedTransfer === false, 'sem RPC');
-    assert(diag.localStatus === 'REGISTERED', 'status local intacto');
-    assert(diag.post.accept === 'application/problem+json', 'Accept problem+json');
-    assert(diag.post.contentType === 'application/json', 'Content-Type json');
-    assert(diag.post.motivo === 'Solicitado Pela Empresa', 'motivo bolepix');
-    assert(diag.post.httpStatus === 202, 'POST 202');
-    assert(diag.gets.length >= 1, 'registrou GETs posteriores');
-    assert(diag.gets.every((g) => typeof g.elapsedMsFromPost === 'number'), 'tempo desde POST');
-    assert(diag.situacaoBeforePost === 'A_RECEBER', 'situação antes do POST');
+    let confirmed = false;
+    try {
+      const diag = await diagnoseIsolatedInterCancel(makeMockAdmin(state) as never, {
+        companyId: 'co-1',
+        chargeId: 'bc-iso',
+        fetchFn,
+        secretsLoader: fakeSecretsLoader as never,
+        poll: { maxAttempts: 2, initialDelayMs: 0, maxDelayMs: 0, sleepFn: async () => {} },
+      });
+      confirmed = diag.ok === true || diag.remoteConfirmed === true;
+    } catch {
+      confirmed = false;
+    }
+    assert(!confirmed, 'preview não confirma cancelamento remoto');
+    assert(cancelAccepts.length === 0, 'nenhum POST de cancelamento');
     assert(state.updates.length === 0, 'diagnóstico sem UPDATE');
-    assert(cancelAccepts[0] === 'application/problem+json', 'Accept exclusivo no POST');
   } finally {
-    process.env.VERCEL_ENV = prev;
+    restore();
   }
+}
+
+function useDevelopPreviewEnv(): () => void {
+  const prev = {
+    VERCEL_ENV: process.env.VERCEL_ENV,
+    NEXT_PUBLIC_SUPABASE_URL: process.env.NEXT_PUBLIC_SUPABASE_URL,
+  };
+  process.env.VERCEL_ENV = 'preview';
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://hoynysmynxncdlptuzub.supabase.co';
+  return () => {
+    for (const [key, value] of Object.entries(prev)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  };
 }
 
 async function testDiagnoseIsolatedRemoteCancelNoLocalWrite() {
   const state = { charges: [openCharge('bc-ok')], updates: [] as Array<{ id: string; patch: Record<string, unknown> }> };
-  const { fetchFn } = makeFetch({ getSituacoes: ['A_RECEBER', 'CANCELADO'] });
-  const prev = process.env.VERCEL_ENV;
-  process.env.VERCEL_ENV = 'preview';
+  const { fetchFn, cancelAccepts } = makeFetch({ getSituacoes: ['A_RECEBER', 'CANCELADO'] });
+  const restore = useDevelopPreviewEnv();
   try {
-    const diag = await diagnoseIsolatedInterCancel(makeMockAdmin(state) as never, {
-      companyId: 'co-1',
-      chargeId: 'bc-ok',
-      fetchFn,
-      secretsLoader: fakeSecretsLoader as never,
-      poll: INSTANT_POLL,
-    });
-    assert(diag.ok === true && diag.remoteConfirmed === true, 'GET CANCELADO = sucesso remoto');
-    assert(diag.localStatus === 'REGISTERED', 'mesmo com GET CANCELADO não persiste local');
-    assert(state.updates.length === 0, 'sem UPDATE em sucesso remoto isolado');
+    let confirmed = false;
+    try {
+      const diag = await diagnoseIsolatedInterCancel(makeMockAdmin(state) as never, {
+        companyId: 'co-1',
+        chargeId: 'bc-ok',
+        fetchFn,
+        secretsLoader: fakeSecretsLoader as never,
+        poll: INSTANT_POLL,
+      });
+      confirmed = diag.ok === true || diag.remoteConfirmed === true;
+    } catch {
+      confirmed = false;
+    }
+    assert(!confirmed && cancelAccepts.length === 0, 'preview não chega ao Inter');
+    assert(state.updates.length === 0, 'sem UPDATE local');
   } finally {
-    process.env.VERCEL_ENV = prev;
+    restore();
   }
 }
 

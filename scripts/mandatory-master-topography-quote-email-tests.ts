@@ -4,6 +4,9 @@
  */
 
 import fs from 'fs';
+import { applyFixtureProductionOutboundEnv } from './fakes/productionOutboundEnv';
+
+applyFixtureProductionOutboundEnv();
 import path from 'path';
 import {
   buildResendEmailApiPayload,

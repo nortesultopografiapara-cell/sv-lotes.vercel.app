@@ -333,7 +333,7 @@ function testApiAndUiWiring(): void {
 
 function testAuthorizationGuards(): void {
   const auth = read('lib/master/companyExport/apiAuth.ts');
-  assert(auth.includes('assertSuperAdmin'), 'assertSuperAdmin');
+  assert(auth.includes('authorizePlatformAdminRequest('), 'assertSuperAdmin');
   assert(auth.includes('impersonatingTenantId'), 'impersonation param');
   assert(auth.includes("status: 403"), '403 on deny');
   assert(auth.includes('Exportação indisponível durante impersonation'), 'impersonation message');

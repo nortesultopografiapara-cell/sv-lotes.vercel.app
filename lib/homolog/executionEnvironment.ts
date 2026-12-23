@@ -5,8 +5,10 @@
  */
 
 import {
+  DEVELOP_PROJECT_REF,
   HOMOLOG_OUTBOUND_BLOCKED_MESSAGE,
   PRODUCTION_PROJECT_REF,
+  RETIRED_DEVELOP_PROJECT_REF,
   resolveSupabaseProjectRef,
 } from '@/lib/homolog/env';
 
@@ -26,9 +28,13 @@ export function resolveExecutionEnvironment(
 function keyMatchesProduction(raw: string, role: 'anon' | 'service_role'): boolean {
   const value = String(raw || '').trim().replace(/^["']|["']$/g, '');
   if (!value || /SENSITIVE|REDACTED/i.test(value)) return false;
+  // Chave nova (sb_publishable_/sb_secret_) não traz o projeto: o vínculo com Production é
+  // confirmado na partida por warmSupabaseProjectGuard (instrumentation), que derruba o deployment
+  // se a chave não for aceita pelo projeto da URL.
   if (value.startsWith('sb_publishable_') || value.startsWith('sb_secret_')) {
     const expected = role === 'anon' ? 'sb_publishable_' : 'sb_secret_';
-    return value.startsWith(expected) && value.includes(PRODUCTION_PROJECT_REF);
+    if (!value.startsWith(expected)) return false;
+    return !value.includes(DEVELOP_PROJECT_REF) && !value.includes(RETIRED_DEVELOP_PROJECT_REF);
   }
   const parts = value.split('.');
   if (parts.length !== 3 || !parts[0].startsWith('eyJ')) return false;

@@ -261,24 +261,23 @@ function testCanonicalHelpersReused() {
 }
 
 function testSiblingCompanyRoutesNotChanged() {
+  // Rotas irmãs: identidade pela sessão (authorizePlatformAdminRequest); userId do body só é conferido.
   const status = read('app/api/companies/status/route.ts');
-  assert(status.includes('userId || callerId'), 'status ainda usa body.userId (fora deste hotfix)');
-  assert(!status.includes('authorizeCompanyAdminRequest'), 'status não foi alterado neste hotfix');
+  assert(status.includes('authorizePlatformAdminRequest(request, userId)'), 'status autoriza pela sessão');
+  assert(status.includes('user_id: auth.userId'), 'status audita o id da sessão');
 
   const update = read('app/api/companies/update/route.ts');
-  assert(update.includes('assertMasterCanUpdateCompany'), 'update permanece com helper próprio');
-  assert(!update.includes('authorizeCompanyAdminRequest'), 'update não foi alterado neste hotfix');
+  assert(update.includes('authorizePlatformAdminRequest(request, userId)'), 'update autoriza pela sessão');
 
   const del = read('app/api/companies/delete/route.ts');
   assert(del.includes('signInWithPassword'), 'delete permanente permanece com senha no body');
   assert(!del.includes('authorizeCompanyAdminRequest'), 'delete permanente não foi alterado');
 
   const report = read('app/api/companies/dependency-report/route.ts');
-  assert(!report.includes('authorizeCompanyAdminRequest'), 'dependency-report não foi alterado');
-  assert(report.includes('SUPABASE_SERVICE_ROLE_KEY'), 'dependency-report ainda usa service role');
+  assert(report.includes('authorizePlatformAdminRequest(req,'), 'dependency-report autoriza pela sessão');
 
   const sub = read('app/api/companies/[id]/subscription/create/route.ts');
-  assert(sub.includes('body.userId'), 'subscription/create ainda autoriza por body.userId');
+  assert(sub.includes('authorizePlatformAdminRequest(request, body.userId)'), 'subscription/create autoriza pela sessão');
   console.log('OK testSiblingCompanyRoutesNotChanged');
 }
 

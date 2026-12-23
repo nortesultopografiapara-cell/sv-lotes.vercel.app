@@ -125,7 +125,7 @@ function testCompaniesPageUsesExactFetcher() {
   assert(page.includes('lot_count'), 'página preenche lot_count');
   assert(!page.includes('fetchCompanyLotCountsExact'), 'não conta blocks no client browser');
   assert(api.includes('createServiceSupabase'), 'API usa service role');
-  assert(api.includes('assertSuperAdmin'), 'API exige SUPER_ADMIN');
+  assert(api.includes('authorizePlatformAdminRequest('), 'API exige SUPER_ADMIN');
   assert(api.includes('fetchCompanyLotCountsExact'), 'API usa count exact');
   assert(lib.includes('tenant_id.eq.'), 'count exact por tenant_id');
   assert(!lib.includes("query.is('deleted_at'"), 'não aplica filtro deleted_at no count SQL');

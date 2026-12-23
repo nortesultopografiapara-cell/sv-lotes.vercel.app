@@ -5,6 +5,9 @@
  * Asaas permanece isolado: estes testes não alteram company_asaas_* / rotas Asaas.
  */
 import fs from 'fs';
+import { applyFixtureProductionOutboundEnv } from './fakes/productionOutboundEnv';
+
+applyFixtureProductionOutboundEnv();
 import path from 'path';
 import { clearAllInterTokenCacheForTests } from '../lib/banking/inter/interTokenCache';
 import {

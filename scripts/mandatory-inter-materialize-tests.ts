@@ -3,6 +3,9 @@
  * npm run test:inter-materialize
  */
 import assert from 'node:assert/strict';
+import { applyFixtureProductionOutboundEnv } from './fakes/productionOutboundEnv';
+
+applyFixtureProductionOutboundEnv();
 import fs from 'node:fs';
 import path from 'node:path';
 import {

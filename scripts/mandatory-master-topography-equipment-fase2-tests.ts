@@ -271,7 +271,7 @@ function testApisAndUiContracts() {
     'app/api/master/topography/equipment/[id]/alerts/route.ts',
   ]) {
     const src = read(rel);
-    assert(src.includes('assertSuperAdmin'), `${rel} assertSuperAdmin`);
+    assert(src.includes('authorizePlatformAdminRequest('), `${rel} assertSuperAdmin`);
   }
 
   const docsApi = read('app/api/master/topography/equipment/[id]/documents/route.ts');
@@ -336,7 +336,7 @@ function testPhase1Regression() {
   assert(exists('supabase/migrations/20260902120000_master_topography_equipment.sql'), 'mig 1A');
 
   const listApi = read('app/api/master/topography/equipment/route.ts');
-  assert(listApi.includes('assertSuperAdmin'), 'list assertSuperAdmin');
+  assert(listApi.includes('authorizePlatformAdminRequest('), 'list assertSuperAdmin');
 
   console.log('OK testPhase1Regression');
 }

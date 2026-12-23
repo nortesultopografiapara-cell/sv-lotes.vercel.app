@@ -273,7 +273,7 @@ function testApiAndUi() {
   const api = read('app/api/saas/billing/charges/[id]/route.ts');
   assert(api.includes('export async function DELETE'), 'DELETE endpoint');
   assert(api.includes('deleteCancelledSaasCharge'), 'usa deleteCancelledSaasCharge');
-  assert(api.includes('assertSuperAdmin'), 'auth master');
+  assert(api.includes('authorizePlatformAdminRequest('), 'auth master');
 
   const masterRoute = read('app/api/master/saas-charges/route.ts');
   assert(masterRoute.includes("action === 'delete_cancelled'"), 'action master');

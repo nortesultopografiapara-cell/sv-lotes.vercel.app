@@ -4,6 +4,9 @@
  */
 
 import fs from 'node:fs';
+import { applyFixtureProductionOutboundEnv } from './fakes/productionOutboundEnv';
+
+applyFixtureProductionOutboundEnv();
 import path from 'node:path';
 import { MockPaymentProvider } from '../lib/payments/providers/mock';
 import { mapProviderStatusToChargeStatus } from '../lib/payments/providers/types';

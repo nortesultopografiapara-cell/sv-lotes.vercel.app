@@ -298,7 +298,7 @@ function testSourceGuards(): void {
 
   assert(route.includes('export async function GET'), 'rota exporta GET');
   assert(!/export async function (POST|PUT|PATCH|DELETE)/.test(route), 'rota sem escrita HTTP');
-  assert(route.includes("role !== 'SUPER_ADMIN'"), 'exige SUPER_ADMIN');
+  assert(route.includes('if (!isServerPlatformAdminRole(role))'), 'exige SUPER_ADMIN');
   assert(route.includes('companyId'), 'isolamento companyId');
   assert(route.includes('isInterAdminGetReconcileEnabled'), 'flag na rota');
   assert(route.includes("status: 404"), 'flag off → 404');

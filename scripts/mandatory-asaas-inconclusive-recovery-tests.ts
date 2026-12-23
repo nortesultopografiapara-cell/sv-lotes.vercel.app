@@ -4,6 +4,9 @@
  */
 
 import { readFileSync } from 'node:fs';
+import { applyFixtureProductionOutboundEnv } from './fakes/productionOutboundEnv';
+
+applyFixtureProductionOutboundEnv();
 import { resolve } from 'node:path';
 import {
   ASAAS_CHARGE_ATTEMPT_LEASE_MS,
@@ -472,8 +475,7 @@ async function main() {
       });
       assert(!developFetchCalled && /homologação/.test(developMsg), 'L: Develop continua sem chamada externa');
 
-      process.env.NEXT_PUBLIC_SUPABASE_URL = '';
-      process.env.SUPABASE_URL = '';
+      applyFixtureProductionOutboundEnv();
       let sawSignal = false;
       globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
         sawSignal = Boolean(init?.signal);
