@@ -137,7 +137,8 @@ export async function loadArchivedSignedContractPdf(
   const expected = str(row.source_signed_pdf_sha256).toLowerCase();
   if (!path || !expected) return null;
 
-  const bytes = await downloadBytes(admin, getSaleContractBucket(), path);
+  // Cópias gravadas pela versão nova ficam no bucket privado ({empresa}/contracts/signed-final/...).
+  const bytes = await downloadBytes(admin, path.startsWith('contracts/') ? getSaleContractBucket() : 'sale-documents', path);
   if (!bytes) {
     throw new SignedPdfArchiveError('O PDF assinado arquivado deste contrato não foi encontrado.', 'ARCHIVE_MISSING');
   }

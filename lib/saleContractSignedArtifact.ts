@@ -6,6 +6,7 @@
  * 2) fallback `contracts.pdf_signed_url` persistido.
  */
 
+import { createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { isSaleContractFullySigned } from '@/lib/saleContractDashboardStats';
 import { fetchPdfBytesFromUrl } from '@/lib/saasContractPdfHttp';
@@ -25,7 +26,38 @@ import { loadArchivedSignedContractPdf } from '@/lib/saleContractRevision/archiv
 export type SignedSaleContractArtifactSource =
   | 'regenerated_signed'
   | 'pdf_signed_url'
-  | 'archived_signed';
+  | 'archived_signed'
+  | 'stored_final_signed';
+
+/**
+ * Contingência: documento definitivo gravado pela versão nova (contract_signed_artifacts).
+ * Entregue como armazenado, com hash conferido; divergência não cai para remontagem.
+ */
+async function loadStoredFinalSignedPdf(
+  supabaseAdmin: SupabaseClient,
+  contractId: string,
+): Promise<{ bytes: Uint8Array; sha256: string } | null> {
+  const { data, error } = await supabaseAdmin
+    .from('contract_signed_artifacts')
+    .select('pdf_storage_bucket, pdf_storage_path, pdf_sha256')
+    .eq('contract_id', contractId)
+    .eq('status', 'COMPLETED')
+    .order('completed_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error || !data) return null;
+  const row = data as { pdf_storage_bucket: string; pdf_storage_path: string; pdf_sha256: string };
+  const { data: blob, error: dlError } = await supabaseAdmin.storage
+    .from(row.pdf_storage_bucket)
+    .download(row.pdf_storage_path);
+  if (dlError || !blob) throw new Error('O PDF assinado armazenado deste contrato não foi encontrado.');
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  if (sha256 !== String(row.pdf_sha256).toLowerCase()) {
+    throw new Error('O PDF assinado armazenado deste contrato não confere com o hash registrado.');
+  }
+  return { bytes, sha256 };
+}
 
 export type SignedSaleContractArtifact = {
   bytes: Uint8Array;
@@ -103,6 +135,17 @@ export async function loadSignedSaleContractArtifact(
       contractNumber,
       contractId: id,
       sha256: archived.sha256,
+    };
+  }
+
+  const storedFinal = await loadStoredFinalSignedPdf(supabaseAdmin, id);
+  if (storedFinal) {
+    return {
+      bytes: storedFinal.bytes,
+      source: 'stored_final_signed',
+      contractNumber,
+      contractId: id,
+      sha256: storedFinal.sha256,
     };
   }
 
