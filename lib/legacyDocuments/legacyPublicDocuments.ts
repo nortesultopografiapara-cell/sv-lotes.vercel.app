@@ -67,6 +67,76 @@ async function downloadBytes(admin: SupabaseClient, bucket: string, path: string
   return new Uint8Array(await data.arrayBuffer());
 }
 
+const PUBLIC_READ_TIMEOUT_MS = 30000;
+
+async function storageObjectMetadata(
+  admin: SupabaseClient,
+  bucket: string,
+  path: string,
+): Promise<{ size: number; md5: string } | null> {
+  const slash = path.lastIndexOf('/');
+  const folder = path.slice(0, slash);
+  const name = path.slice(slash + 1);
+  const { data, error } = await admin.storage.from(bucket).list(folder, { limit: 100, search: name });
+  if (error) return null;
+  const row = (data || []).find((r) => r.name === name && r.id != null);
+  const meta = (row?.metadata || {}) as { size?: number; eTag?: string };
+  const size = Number(meta.size);
+  const md5 = String(meta.eTag || '').replace(/"/g, '').toLowerCase();
+  if (!Number.isInteger(size) || size <= 0 || !/^[0-9a-f]{32}$/.test(md5)) return null;
+  return { size, md5 };
+}
+
+/**
+ * Leitura de um original legado pela URL pública do próprio projeto, usada só quando a service role
+ * não entrega os bytes. Aceita apenas PDF com tamanho e MD5 iguais aos metadados do objeto no Storage.
+ * Depois que o bucket deixa de ser público, a URL não responde e o item continua indisponível.
+ */
+export async function readLegacySourceViaPublicUrl(
+  admin: SupabaseClient,
+  path: string,
+  projectUrl: string | undefined = process.env.NEXT_PUBLIC_SUPABASE_URL,
+  fetchImpl: typeof fetch = fetch,
+): Promise<Uint8Array | null> {
+  if (!parseLegacySourcePath(path) || !projectUrl) return null;
+  let url: URL;
+  try {
+    const project = new URL(projectUrl);
+    if (project.protocol !== 'https:' || !project.hostname.endsWith('.supabase.co')) return null;
+    const encoded = path.split('/').map(encodeURIComponent).join('/');
+    url = new URL(`/storage/v1/object/public/${LEGACY_PUBLIC_SOURCE_BUCKET}/${encoded}`, project.origin);
+  } catch {
+    return null;
+  }
+  const meta = await storageObjectMetadata(admin, LEGACY_PUBLIC_SOURCE_BUCKET, path);
+  if (!meta) return null;
+  let bytes: Uint8Array;
+  try {
+    const response = await fetchImpl(url, { redirect: 'manual', signal: AbortSignal.timeout(PUBLIC_READ_TIMEOUT_MS) });
+    if (response.status !== 200) {
+      await response.body?.cancel().catch(() => undefined);
+      return null;
+    }
+    bytes = new Uint8Array(await response.arrayBuffer());
+  } catch {
+    return null;
+  }
+  if (bytes.byteLength !== meta.size) return null;
+  if (Buffer.from(bytes.subarray(0, 5)).toString('latin1') !== '%PDF-') return null;
+  if (createHash('md5').update(bytes).digest('hex') !== meta.md5) return null;
+  return bytes;
+}
+
+async function readLegacySourceBytes(
+  admin: SupabaseClient,
+  path: string,
+): Promise<{ bytes: Uint8Array; viaPublicUrl: boolean } | null> {
+  const direct = await downloadBytes(admin, LEGACY_PUBLIC_SOURCE_BUCKET, path);
+  if (direct && direct.byteLength > 0) return { bytes: direct, viaPublicUrl: false };
+  const viaPublic = await readLegacySourceViaPublicUrl(admin, path);
+  return viaPublic ? { bytes: viaPublic, viaPublicUrl: true } : null;
+}
+
 /** Lista recursiva de `company-assets/contracts/**` pela service role. */
 export async function listLegacyPublicContractObjects(admin: SupabaseClient): Promise<LegacySourceObject[]> {
   const out: LegacySourceObject[] = [];
@@ -203,12 +273,21 @@ export async function copyLegacyPublicDocument(
   const parts = parseLegacySourcePath(path);
   if (!parts) return { path, outcome: 'ORIGEM_INDISPONIVEL', message: 'Caminho fora do padrão contracts/{tipo}/{dono}/...' };
 
-  const source = await downloadBytes(admin, LEGACY_PUBLIC_SOURCE_BUCKET, path);
-  if (!source || source.byteLength === 0) return { path, outcome: 'ORIGEM_INDISPONIVEL' };
+  const read = await readLegacySourceBytes(admin, path);
+  if (!read) return { path, outcome: 'ORIGEM_INDISPONIVEL' };
+  const source = read.bytes;
   const sha256 = sha256Hex(source);
   const destPath = buildLegacyCopyPath(parts, sha256);
   const destBucket = legacyCopyBucketForKind(parts.kind);
-  const base = { path, sha256, size: source.byteLength, destPath };
+  const base = {
+    path,
+    sha256,
+    size: source.byteLength,
+    destPath,
+    ...(read.viaPublicUrl
+      ? { message: 'Origem lida pela URL pública do projeto; tamanho e MD5 conferidos com o Storage.' }
+      : {}),
+  };
 
   const already = await registeredCopy(admin, path, sha256);
   if (already) {

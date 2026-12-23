@@ -13,9 +13,12 @@ import {
   legacyCompanyAssetImagePath,
   rewriteLegacyCompanyAssetImageUrls,
 } from '../lib/storage/companyStorageBuckets';
+import { createHash } from 'node:crypto';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   LEGACY_PRIVATE_COPY_BUCKET,
   legacyCopyBucketForKind,
+  readLegacySourceViaPublicUrl,
 } from '../lib/legacyDocuments/legacyPublicDocuments';
 import { BROKER_AVATAR_BUCKET, extractCompanyAssetsObjectPath } from '../lib/brokerAvatar';
 import { COMPANY_EXPORT_ALLOWED_BUCKETS } from '../lib/master/companyExport/storageRegistry';
@@ -145,4 +148,99 @@ test('migrations: buckets, separação SaaS e bucket legado privado', () => {
   assert.ok(!/DELETE FROM storage\.objects/i.test(priv));
 });
 
-console.log(`\n${passed} testes ok`);
+async function testAsync(name: string, fn: () => Promise<void>) {
+  await fn();
+  passed += 1;
+  console.log(`ok ${name}`);
+}
+
+const LEGACY_PATH = `contracts/sale-signed/${CO}/000000100_2026.pdf`;
+const PDF_BYTES = new Uint8Array(Buffer.from('%PDF-1.7\nconteudo de teste\n%%EOF'));
+const md5 = (b: Uint8Array) => createHash('md5').update(b).digest('hex');
+
+function fakeAdmin(meta: { size: number; eTag: string } | null) {
+  const calls: string[] = [];
+  const admin = {
+    storage: {
+      from: (bucket: string) => ({
+        list: async (folder: string, opts: { search?: string }) => {
+          calls.push(`${bucket}:${folder}:${opts.search}`);
+          if (!meta) return { data: [], error: null };
+          return { data: [{ name: opts.search, id: 'obj', metadata: meta }], error: null };
+        },
+      }),
+    },
+  } as unknown as SupabaseClient;
+  return { admin, calls };
+}
+
+function fakeFetch(status: number, body: Uint8Array) {
+  const urls: string[] = [];
+  const impl = (async (input: RequestInfo | URL) => {
+    urls.push(String(input));
+    return new Response(new Uint8Array(body).buffer, { status });
+  }) as typeof fetch;
+  return { impl, urls };
+}
+
+async function legacyPublicReadTests() {
+  const okMeta = { size: PDF_BYTES.byteLength, eTag: `"${md5(PDF_BYTES)}"` };
+
+  await testAsync('original legado lido pela URL pública só com tamanho e MD5 iguais ao Storage', async () => {
+    const { admin, calls } = fakeAdmin(okMeta);
+    const f = fakeFetch(200, PDF_BYTES);
+    const bytes = await readLegacySourceViaPublicUrl(admin, LEGACY_PATH, PROJECT, f.impl);
+    assert.ok(bytes && bytes.byteLength === PDF_BYTES.byteLength);
+    assert.deepEqual(f.urls, [`${PROJECT}/storage/v1/object/public/company-assets/${LEGACY_PATH}`]);
+    assert.deepEqual(calls, [`company-assets:contracts/sale-signed/${CO}:000000100_2026.pdf`]);
+  });
+
+  await testAsync('bytes divergentes do MD5 do Storage são recusados', async () => {
+    const tampered = new Uint8Array(PDF_BYTES);
+    tampered[tampered.length - 2] = 0x41;
+    const f = fakeFetch(200, tampered);
+    assert.equal(await readLegacySourceViaPublicUrl(fakeAdmin(okMeta).admin, LEGACY_PATH, PROJECT, f.impl), null);
+  });
+
+  await testAsync('conteúdo que não é PDF é recusado', async () => {
+    const html = new Uint8Array(Buffer.from('<html>erro</html>'));
+    const f = fakeFetch(200, html);
+    const meta = { size: html.byteLength, eTag: md5(html) };
+    assert.equal(await readLegacySourceViaPublicUrl(fakeAdmin(meta).admin, LEGACY_PATH, PROJECT, f.impl), null);
+  });
+
+  await testAsync('bucket já privado (400) mantém o item indisponível', async () => {
+    const f = fakeFetch(400, new Uint8Array(Buffer.from('{"error":"not found"}')));
+    assert.equal(await readLegacySourceViaPublicUrl(fakeAdmin(okMeta).admin, LEGACY_PATH, PROJECT, f.impl), null);
+  });
+
+  await testAsync('sem metadados no Storage nada é baixado', async () => {
+    const f = fakeFetch(200, PDF_BYTES);
+    assert.equal(await readLegacySourceViaPublicUrl(fakeAdmin(null).admin, LEGACY_PATH, PROJECT, f.impl), null);
+    assert.equal(f.urls.length, 0);
+  });
+
+  await testAsync('URL de outro host ou caminho inválido não gera requisição', async () => {
+    const f = fakeFetch(200, PDF_BYTES);
+    const { admin } = fakeAdmin(okMeta);
+    assert.equal(await readLegacySourceViaPublicUrl(admin, LEGACY_PATH, 'https://exemplo.com', f.impl), null);
+    assert.equal(await readLegacySourceViaPublicUrl(admin, LEGACY_PATH, 'http://abcdefghijklmnopqrst.supabase.co', f.impl), null);
+    assert.equal(await readLegacySourceViaPublicUrl(admin, `contracts/sale-signed/${CO}/../x.pdf`, PROJECT, f.impl), null);
+    assert.equal(await readLegacySourceViaPublicUrl(admin, `${CO}/logo.png`, PROJECT, f.impl), null);
+    assert.equal(f.urls.length, 0);
+  });
+
+  test('cópia legada tenta a service role antes da URL pública', () => {
+    const src = read('lib/legacyDocuments/legacyPublicDocuments.ts');
+    const fn = src.slice(src.indexOf('async function readLegacySourceBytes'));
+    assert.ok(fn.indexOf('downloadBytes(admin, LEGACY_PUBLIC_SOURCE_BUCKET, path)') < fn.indexOf('readLegacySourceViaPublicUrl(admin, path)'));
+    assert.ok(src.includes('const read = await readLegacySourceBytes(admin, path);'));
+  });
+}
+
+legacyPublicReadTests()
+  .then(() => console.log(`\n${passed} testes ok`))
+  .catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
