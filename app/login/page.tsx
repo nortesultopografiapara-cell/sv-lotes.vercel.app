@@ -2,9 +2,10 @@
 
 import { Suspense, useState, useEffect, useCallback } from 'react';
 import { Mail, Lock, Loader2, AlertCircle, Eye, EyeOff } from 'lucide-react';
+import Image from 'next/image';
 import { resolveLoginRedirectPath } from '@/lib/loginRoleResolution';
-import { SvLotesLogo } from '@/components/brand/SvLotesLogo';
 import { DemoLoginPrefill } from '@/components/login/DemoLoginPrefill';
+import { LoginShowcase } from '@/components/login/LoginShowcase';
 import { useRouter } from 'next/navigation';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import {
@@ -179,113 +180,134 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen w-full flex items-center justify-center bg-[var(--color-background)] p-4 relative overflow-hidden">
-      {/* Cool atmospheric background for login */}
-      <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-[var(--color-primary)] rounded-full mix-blend-screen filter blur-[120px] opacity-20 animate-pulse" />
-      <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-[var(--color-success)] rounded-full mix-blend-screen filter blur-[120px] opacity-10" />
+    <div className="min-h-[100dvh] w-full bg-[#F4F6FA] [color-scheme:light] lg:grid lg:grid-cols-[55fr_45fr]">
+      <LoginShowcase />
 
-      <div className="w-full max-w-md bg-[var(--color-surface)]/80 backdrop-blur-xl rounded-2xl border border-[var(--color-border)] shadow-2xl p-8 transform transition-all relative z-10">
-        
-        <div className="flex flex-col items-center justify-center mb-8">
-          <SvLotesLogo size={72} showText={false} className="mb-4" />
-          <h1 className="text-3xl font-bold tracking-tight text-white mb-2">SV LOTES</h1>
-          <p className="text-sm text-[var(--color-text-muted)] font-mono text-center uppercase tracking-widest">
-            Gestão & GIS
-          </p>
-        </div>
-
-        {error && (
-          <div className="mb-6 p-3 bg-red-500/10 border border-red-500/20 rounded-lg flex items-start gap-2 text-red-500 text-sm">
-            <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" />
-            <span>{error}</span>
+      <main className="relative -mt-5 flex min-h-[calc(100dvh-14rem+1.25rem)] flex-col rounded-t-3xl bg-[#F4F6FA] px-5 pb-6 pt-8 sm:-mt-6 sm:min-h-[calc(100dvh-18rem+1.5rem)] sm:px-10 md:min-h-[calc(58dvh+1.5rem)] lg:mt-0 lg:min-h-[100dvh] lg:rounded-none lg:px-12 lg:py-10">
+        <div className="mx-auto flex w-full max-w-[420px] flex-1 flex-col justify-center">
+          <div className="mb-8 flex flex-col items-center text-center">
+            <Image
+              src="/login/svlotes-logo.webp"
+              alt="SV LOTES — Gestão Imobiliária Inteligente"
+              width={1024}
+              height={1024}
+              priority
+              sizes="(min-width: 640px) 136px, 104px"
+              className="mb-6 h-[104px] w-[104px] rounded-2xl shadow-[0_10px_30px_-14px_rgba(11,31,58,0.55)] sm:h-[136px] sm:w-[136px]"
+            />
+            <h1 className="text-2xl font-bold tracking-tight text-[#0B1F3A] sm:text-[1.75rem]">
+              Bem-vindo ao SV LOTES
+            </h1>
+            <p className="mt-2 text-sm text-[#475569] sm:text-base">
+              Acesse sua plataforma de gestão imobiliária.
+            </p>
           </div>
-        )}
 
-        {!isSupabaseConfigured ? (
-          <div className="mb-6 space-y-4">
-            <div className="p-4 bg-[var(--color-primary)]/10 border border-[var(--color-primary)]/20 rounded-lg text-center">
-              <p className="text-sm font-bold text-white mb-2">Modo Visualização (AI Studio)</p>
-              <p className="text-xs text-[var(--color-text-muted)] mb-4">
-                As variáveis do Supabase não estão configuradas neste ambiente de preview.
-              </p>
-              <button
-                onClick={() => {
-                  document.cookie = "demo_mode=true; path=/; max-age=3600";
-                  window.location.href = '/dashboard';
-                }}
-                className="w-full bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] text-white font-bold py-2 rounded-lg transition-colors text-sm"
-              >
-                Entrar em modo demonstração
-              </button>
+          {error && (
+            <div
+              role="alert"
+              className="mb-6 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 flex-shrink-0" />
+              <span>{error}</span>
             </div>
-          </div>
-        ) : (
-          <form onSubmit={handleLogin} className="space-y-6" autoComplete="off">
-            <Suspense fallback={null}>
-              <DemoLoginPrefill onDemoMode={applyDemoEmail} />
-            </Suspense>
-            <div className="space-y-2">
-              <label className="text-xs font-bold text-[var(--color-text-muted)] tracking-wider uppercase">Email Corporativo</label>
-              <div className="relative">
-                <Mail className="absolute left-3 top-3 w-5 h-5 text-[var(--color-text-muted)]" />
-                <input 
-                  type="email"
-                  name="workspace_email"
-                  autoComplete="off"
-                  spellCheck={false}
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="w-full bg-[var(--color-background)] border border-[var(--color-border)] rounded-lg py-3 pl-10 pr-4 text-white focus:outline-none focus:border-[var(--color-primary)] transition-colors"
-                  placeholder="nome@nortesultopografia.com.br"
-                  required
-                />
-              </div>
-            </div>
+          )}
 
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-[var(--color-text-muted)] tracking-wider uppercase">Senha</label>
-                <a href={PASSWORD_RECOVERY_REQUEST_PATH} className="text-xs text-[var(--color-primary)] hover:underline">Esqueci a senha</a>
-              </div>
-              <div className="relative">
-                <Lock className="absolute left-3 top-3 w-5 h-5 text-[var(--color-text-muted)]" />
-                <input 
-                  type={showPassword ? "text" : "password"}
-                  name="workspace_password"
-                  autoComplete="new-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full bg-[var(--color-background)] border border-[var(--color-border)] rounded-lg py-3 pl-10 pr-10 text-white focus:outline-none focus:border-[var(--color-primary)] transition-colors"
-                  placeholder="••••••••"
-                  required
-                />
+          {!isSupabaseConfigured ? (
+            <div className="mb-6 space-y-4">
+              <div className="rounded-xl border border-[#F97316]/30 bg-[#F97316]/5 p-4 text-center">
+                <p className="mb-2 text-sm font-bold text-[#0B1F3A]">Modo Visualização (AI Studio)</p>
+                <p className="mb-4 text-xs text-[#475569]">
+                  As variáveis do Supabase não estão configuradas neste ambiente de preview.
+                </p>
                 <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-3 text-[var(--color-text-muted)] hover:text-[var(--color-primary)] transition-colors focus:outline-none"
+                  onClick={() => {
+                    document.cookie = "demo_mode=true; path=/; max-age=3600";
+                    window.location.href = '/dashboard';
+                  }}
+                  className="w-full rounded-lg bg-[#F97316] py-2 text-sm font-bold text-white transition-colors hover:bg-[#EA580C]"
                 >
-                  {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                  Entrar em modo demonstração
                 </button>
               </div>
             </div>
+          ) : (
+            <form onSubmit={handleLogin} className="space-y-5" autoComplete="off">
+              <Suspense fallback={null}>
+                <DemoLoginPrefill onDemoMode={applyDemoEmail} />
+              </Suspense>
+              <div className="space-y-1.5">
+                <label htmlFor="login-email" className="text-sm font-semibold text-[#0B1F3A]">
+                  E-mail corporativo
+                </label>
+                <div className="relative">
+                  <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-[#94A3B8]" />
+                  <input
+                    id="login-email"
+                    type="email"
+                    name="workspace_email"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className="w-full rounded-lg border border-[#CBD5E1] bg-white py-3 pl-11 pr-4 text-[#0B1F3A] placeholder:text-[#94A3B8] transition-colors focus:border-[#F97316] focus:outline-none focus:ring-2 focus:ring-[#F97316]/25"
+                    placeholder="nome@suaempresa.com.br"
+                    required
+                  />
+                </div>
+              </div>
 
-            <button 
-              type="submit" 
-              disabled={loading}
-              className="w-full bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] text-white font-bold py-3 rounded-lg transition-colors flex items-center justify-center gap-2 shadow-[0_4px_14px_0_rgba(242,125,38,0.39)] disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Acessar Workspace'}
-            </button>
-          </form>
-        )}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label htmlFor="login-password" className="text-sm font-semibold text-[#0B1F3A]">
+                    Senha
+                  </label>
+                  <a
+                    href={PASSWORD_RECOVERY_REQUEST_PATH}
+                    className="text-sm font-medium text-[#123B68] hover:text-[#F97316] hover:underline"
+                  >
+                    Esqueci minha senha
+                  </a>
+                </div>
+                <div className="relative">
+                  <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-[#94A3B8]" />
+                  <input
+                    id="login-password"
+                    type={showPassword ? "text" : "password"}
+                    name="workspace_password"
+                    autoComplete="new-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="w-full rounded-lg border border-[#CBD5E1] bg-white py-3 pl-11 pr-11 text-[#0B1F3A] placeholder:text-[#94A3B8] transition-colors focus:border-[#F97316] focus:outline-none focus:ring-2 focus:ring-[#F97316]/25"
+                    placeholder="••••••••"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 rounded text-[#64748B] transition-colors hover:text-[#F97316] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F97316]"
+                  >
+                    {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+                  </button>
+                </div>
+              </div>
 
-        <div className="mt-8 pt-6 border-t border-[var(--color-border)] text-center">
-          <p className="text-[10px] font-mono text-[var(--color-text-muted)]">
-            Acesso restrito a colaboradores.<br/>
-            Norte Sul Topografia © 2026
-          </p>
+              <button
+                type="submit"
+                disabled={loading}
+                className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#F97316] py-3 font-semibold text-white shadow-[0_6px_16px_-6px_rgba(249,115,22,0.6)] transition-colors hover:bg-[#EA580C] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F97316] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {loading ? <Loader2 className="h-5 w-5 animate-spin" /> : 'Acessar o sistema'}
+              </button>
+            </form>
+          )}
         </div>
-      </div>
+
+        <footer className="mx-auto mt-10 w-full max-w-[420px] border-t border-[#E2E8F0] pt-5 text-center text-xs text-[#475569]">
+          SV LOTES — Gestão Imobiliária Inteligente.
+        </footer>
+      </main>
     </div>
   );
 }
